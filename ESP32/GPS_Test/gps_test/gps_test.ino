@@ -1,12 +1,12 @@
-#include <HardwareSerial.h>
+#include <TinyGPSPlus.h>
 
 HardwareSerial GPS(2);
+TinyGPSPlus gps;
 
-#define GPS_RX 16
-#define GPS_TX 17
+#define GPS_RX 32
+#define GPS_TX 33
 
 void setup() {
-
   Serial.begin(115200);
 
   GPS.begin(
@@ -16,11 +16,9 @@ void setup() {
     GPS_TX
   );
 
-  Serial.println();
-  Serial.println("==============================");
-  Serial.println("       NEO-6M GPS TEST");
-  Serial.println("==============================");
-  Serial.println("Waiting for GPS data...");
+  Serial.println("GPS TEST");
+  Serial.println("RX = GPIO32");
+  Serial.println("TX = GPIO33");
 }
 
 void loop() {
@@ -29,6 +27,23 @@ void loop() {
 
     char c = GPS.read();
 
-    Serial.write(c);
+    Serial.write(c);       // show raw GPS data
+
+    gps.encode(c);
   }
-}                                                         
+
+  if (gps.location.isValid()) {
+
+    Serial.println();
+    Serial.print("LAT: ");
+    Serial.println(gps.location.lat(), 6);
+
+    Serial.print("LON: ");
+    Serial.println(gps.location.lng(), 6);
+
+    Serial.print("SAT: ");
+    Serial.println(gps.satellites.value());
+
+    delay(2000);
+  }
+}
