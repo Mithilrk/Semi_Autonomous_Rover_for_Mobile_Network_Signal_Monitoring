@@ -1,0 +1,8 @@
+{
+  "name": "Mobile Network Rover Dashboard",
+  "description": "Real-time telemetry and control dashboard for the ESP32 mobile network monitoring rover with LTE signal analysis, GPS tracking, MPU6050 IMU sensors, and live map visualization.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
