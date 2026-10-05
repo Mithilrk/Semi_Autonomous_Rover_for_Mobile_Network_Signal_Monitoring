@@ -106,8 +106,8 @@ const unsigned long LTE_INTERVAL = 5000;
 const unsigned long JSON_INTERVAL = 5000;
 const unsigned long OLED_INTERVAL = 1000;
 
-// Safety timeout
-const unsigned long COMMAND_TIMEOUT = 1000;
+// Safety timeout (1500ms gives reliable heartbeat window while ensuring deadman safety)
+const unsigned long COMMAND_TIMEOUT = 1500;
 
 // ============================================================
 //                         MOTOR FUNCTIONS
@@ -189,6 +189,9 @@ void processCommand(char cmd) {
 
   cmd = toupper(cmd);
 
+  Serial.print("ROVER CMD EXECUTED: ");
+  Serial.println(cmd);
+
   switch (cmd) {
 
     case 'F':
@@ -235,6 +238,26 @@ void readLaptopCommands() {
   while (laptopClient.available()) {
 
     char cmd = laptopClient.read();
+
+    // Ignore line endings
+    if (cmd == '\n' || cmd == '\r') {
+      continue;
+    }
+
+    processCommand(cmd);
+  }
+}
+
+
+// ============================================================
+//               READ USB SERIAL COMMANDS (WebSerial)
+// ============================================================
+
+void readSerialCommands() {
+
+  while (Serial.available()) {
+
+    char cmd = Serial.read();
 
     // Ignore line endings
     if (cmd == '\n' || cmd == '\r') {
@@ -835,12 +858,6 @@ void updateGPS() {
 
 void sendJSON() {
 
-  if (!laptopClient ||
-      !laptopClient.connected()) {
-
-    return;
-  }
-
   String json = "{";
 
   // ----------------------------------------------------------
@@ -971,10 +988,12 @@ void sendJSON() {
 
   json += "}";
 
-  laptopClient.println(json);
+  // Send over Wi-Fi TCP if client is connected
+  if (laptopClient && laptopClient.connected()) {
+    laptopClient.println(json);
+  }
 
-  Serial.println();
-  Serial.println("JSON SENT:");
+  // Also output to Serial for WebSerial / USB Dashboard streaming
   Serial.println(json);
 }
 
@@ -1376,6 +1395,9 @@ void loop() {
   checkLaptopClient();
 
   readLaptopCommands();
+
+  // Read commands from USB serial port (WebSerial)
+  readSerialCommands();
 
   // ----------------------------------------------------------
   // Motor safety

@@ -1,127 +1,74 @@
-# Mobile Network Monitoring Rover — Dashboard & Firmware Guide
+# Mobile Network Monitoring Rover — Dashboard & Firmware Guide (Sketch 2)
 
-A real-time telemetry, signal quality monitoring, and motor control dashboard for the ESP32 mobile rover. The rover analyzes 4G LTE cellular coverage (SIMCOM A7670C), tracks GPS location (TinyGPSPlus), measures 6-DOF inertial dynamics (MPU6050 IMU), displays metrics on a dual-page SSD1306 OLED screen, and operates dual DC motors via an L298N driver.
+A real-time telemetry, signal quality monitoring, and motor control dashboard for the ESP32 mobile rover using firmware **`Rover_Main_Sketch2.ino`**. The rover analyzes 4G LTE cellular coverage (SIMCOM A7670C), tracks GPS location (TinyGPSPlus), measures 6-DOF inertial dynamics (MPU6050 IMU), displays metrics on a dual-page SSD1306 OLED screen, and operates dual DC motors via an L298N driver.
 
 ---
 
-## 📋 What Hardware & Sensors Are Included?
+## 📋 Hardware & Sensor Pin Mapping
 
 | Component | Function | Pins / Interface |
 |---|---|---|
-| **ESP32 DevKit** | Dual-core master microcontroller & Wi-Fi AP | Wi-Fi 802.11 b/g/n, UART0 (USB) |
+| **ESP32 DevKit** | Master microcontroller & TCP socket server | Wi-Fi Station (STA) mode, UART0 (USB) |
 | **SIMCOM A7670C** | 4G LTE modem (RSRP, RSRQ, CSQ, Band, Cell ID, Net) | UART1 (`RX: GPIO 16`, `TX: GPIO 17`), 115200 baud |
 | **NEO-6M GPS** | Satellite positioning (Latitude, Longitude, Sat count) | UART2 (`RX: GPIO 32`, `TX: GPIO 33`), 9600 baud |
 | **MPU6050 IMU** | 3-axis Accel (g), 3-axis Gyro (°/s), Temperature (°C) | I2C (`SDA: GPIO 21`, `SCL: GPIO 22`), Address `0x68` |
-| **SSD1306 OLED** | 128×64 Monochrome dual-page status display | I2C (`SDA: GPIO 21`, `SCL: GPIO 22`), Address `0x3C` |
+| **SSD1306 OLED** | 128×64 Monochrome status display | I2C (`SDA: GPIO 21`, `SCL: GPIO 22`), Address `0x3C` |
 | **L298N Motor Driver** | Dual DC motors differential drive (`F`, `B`, `L`, `R`, `S`) | `IN1: 27`, `IN2: 14`, `IN3: 26`, `IN4: 13` |
 
 ---
 
-## ❓ Frequently Asked Questions
+## 🚀 How to Connect & Run with `Rover_Main_Sketch2.ino`
 
-### When I connect to the rover's Wi-Fi, does the browser open automatically?
-**No, it does not open automatically.**  
-The ESP32 creates an Access Point (`ROVER_ESP32`), but inside its code it runs a **raw TCP socket server on port 5000** (not a captive portal web page). It does not automatically launch a browser.
+### Method 1: Wirelessly via Wi-Fi Hotspot
 
-**What to do instead:**
-1. Connect your laptop Wi-Fi to **`ROVER_ESP32`** (password: `rover123`).
-2. Run the dashboard (`npm run dev`) on your laptop.
-3. Open your browser and navigate to:
-   ```
-   http://localhost:3000
-   ```
-4. The dashboard's built-in TCP bridge connects automatically to `192.168.4.1:5000` and streams the rover's live data onto your screen!
-
----
-
-## 🚀 How to Receive Data
-
-### Method 1: Wirelessly via Wi-Fi (Field Testing)
-
-1. **Power the Rover**: Connect a 2S or 3S Li-Po battery to the rover's power switch.
-2. **Connect to Wi-Fi**:
-   - On your laptop, search for Wi-Fi networks.
-   - Select **`ROVER_ESP32`**.
-   - Enter password: **`rover123`**.
-   - Your laptop will receive an IP address (like `192.168.4.2`).
+1. **Configure Wi-Fi in Firmware**:
+   - In `/Dashboard/Rover_Main_Sketch2/Rover_Main_Sketch2.ino`:
+     ```cpp
+     const char* WIFI_SSID = "NAANE";       // Set to your phone or router hotspot
+     const char* WIFI_PASSWORD = "12345678"; // Hotspot password
+     ```
+2. **Flash & Check Serial Monitor**:
+   - Open Arduino IDE, flash the ESP32, and open the Serial Monitor at **115200 baud**.
+   - Note the printed IP address:
+     ```
+     WiFi connected!
+     ESP32 IP address: 192.168.43.120
+     Connect dashboard to: 192.168.43.120:5000
+     ```
 3. **Launch the Dashboard**:
    ```bash
    npm run dev
    ```
-   *(Note for Windows PowerShell: If you get a script disabled error, run `Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned` or use `npm.cmd run dev`)*
-4. **Open in Browser**: Navigate to `http://localhost:3000`.
-5. **Connect**:
-   - In the top right bar, click the connection pill (or settings icon).
-   - Verify IP is `192.168.4.1` and Port is `5000`.
-   - Turn OFF "Built-in Hardware Simulator".
-   - Click **Connect to Rover**.
-   - Live telemetry packets will stream every 5 seconds!
+4. **Connect**:
+   - Open `http://localhost:3000`.
+   - Enter your ESP32's IP address (e.g. `192.168.43.120`) in the connection bar or settings modal and click **Connect**.
+   - Telemetry packets stream every 5 seconds, and motor commands dispatch in real-time.
 
 ---
 
-### Method 2: Through USB Cable (Bench Testing / No Wi-Fi Needed)
+### Method 2: Direct USB Cable (WebSerial)
 
-1. **Install Driver**: If on Windows, ensure the Silicon Labs CP210x driver is installed (included in `/CP210x_Universal_Windows_Driver (4)`).
-2. **Plug In Cable**: Connect the ESP32 to your laptop using a micro-USB / USB-C data cable.
-3. **Open in Chrome / Edge / Opera**: Open `http://localhost:3000` (or the AI Studio development URL).
-4. **Select Serial Port**:
-   - Click the connection button in the top navigation bar.
-   - Under **Direct USB Serial (CP210x / 115200)**, click **Select Serial / COM Port**.
-   - Choose your ESP32 COM port and click **Connect**.
-5. **Enjoy Direct Streaming**: Telemetry and motor commands (`W`, `A`, `S`, `D`, `Space`) will communicate with the ESP32 directly via USB at 115200 baud.
+1. Connect the ESP32 to your computer with a USB cable.
+2. Open the dashboard in Google Chrome, Microsoft Edge, or Opera.
+3. Click the **USB Serial** button in the header (or in Connection Settings).
+4. Select your ESP32 COM port and click **Connect**.
+5. Telemetry streams and WASD controls transmit directly through USB at 115200 baud!
 
 ---
 
-### Method 3: Built-in Simulation Mode (Offline / Demo)
+## 🎮 Rover Motor Controls & Safety Heartbeat
 
-If you don't have the physical hardware powered on:
-- Open the dashboard.
-- Toggle **Hardware Sim** ON in the connection modal.
-- Test driving the rover with the D-pad/keyboard, watch real-time GPS trajectory on the map, inspect IMU movements, and view LTE signal charts.
-
----
-
-## 🎮 Rover Motor Driving Controls
-
-| Key | Action | ESP32 Command Byte |
+| Key / Control | Action | ESP32 Command Byte |
 |---|---|---|
 | **W** or **↑** | Drive Forward | `'F'` |
 | **S** or **↓** | Drive Backward | `'B'` |
 | **A** or **←** | Turn Left | `'L'` |
 | **D** or **→** | Turn Right | `'R'` |
-| **Space** or **Esc** | Emergency Stop | `'S'` |
+| **Space** or **Esc** | Emergency Halt | `'S'` |
 
----
-
-## 📊 Telemetry Data Packet Format
-
-Every update interval (5000 ms), the ESP32 transmits a JSON payload formatted as:
-
-```json
-{
-  "lat": 19.076090,
-  "lon": 72.877426,
-  "sat": 9,
-  "network": "LTE",
-  "registration": "HOME",
-  "mccmnc": "40445",
-  "cell_hex": "2E4B",
-  "cell_id": "2885471",
-  "band": "EUTRAN-BAND 3",
-  "earfcn": "1300",
-  "csq": 24,
-  "rsrp": -85.2,
-  "rsrq": -9.5,
-  "ax": 0.012,
-  "ay": -0.005,
-  "az": 0.981,
-  "gx": 0.12,
-  "gy": -0.04,
-  "gz": 0.00,
-  "temperature": 32.4,
-  "rover": "STOPPED",
-  "command": "S"
-}
-```
-
-You can record and download these readings to a `.csv` spreadsheet at any time using the **Export CSV** button in the header.
+### Why were controls stopping before, and how is it fixed?
+- **Heartbeat Protection**: `Rover_Main_Sketch2.ino` includes an automatic safety check (`COMMAND_TIMEOUT = 1500ms`). If no command was received for over 1.5 seconds, the ESP32 automatically halted motors.
+- The dashboard now sends a continuous **250ms heartbeat pulse** while holding down WASD or arrow keys, so the rover drives smoothly without stuttering.
+- **Two Drive Modes**:
+  - **Hold to Move (Default)**: Rover drives while you hold down the key or on-screen button, and stops immediately when you release.
+  - **Toggle / Continuous**: Press once to drive continuously; press Space or click STOP to halt.
