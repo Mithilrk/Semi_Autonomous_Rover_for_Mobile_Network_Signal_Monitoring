@@ -5,11 +5,11 @@
 #include <TinyGPSPlus.h>
 
 // ============================================================
-//                         WIFI
+//                         WIFI (ACCESS POINT MODE)
 // ============================================================
 
-const char* WIFI_SSID = "NAANE";
-const char* WIFI_PASSWORD = "12345678";
+const char* AP_SSID = "ROVER_ESP32";
+const char* AP_PASSWORD = "rover123";
 
 WiFiServer server(5000);
 WiFiClient laptopClient;
@@ -95,12 +95,17 @@ float temperature = 0;
 
 // Rover
 char currentCommand = 'S';
+String roverStatus = "STOPPED";
 
 // Timing
 unsigned long lastLTEUpdate = 0;
 unsigned long lastJSONSend = 0;
 unsigned long lastOLEDUpdate = 0;
 unsigned long lastCommandTime = 0;
+unsigned long lastOLEDPageSwitch = 0;
+
+int oledPage = 0; // 0 = MPU6050+GPS, 1 = LTE Status
+const unsigned long OLED_PAGE_INTERVAL = 3000; // Switch OLED page every 3 seconds
 
 const unsigned long LTE_INTERVAL = 5000;
 const unsigned long JSON_INTERVAL = 5000;
@@ -122,6 +127,7 @@ void stopMotors() {
   digitalWrite(IN4, LOW);
 
   currentCommand = 'S';
+  roverStatus = "STOPPED";
 }
 
 
@@ -136,6 +142,7 @@ void moveForward() {
   digitalWrite(IN4, LOW);
 
   currentCommand = 'F';
+  roverStatus = "MOVING FWD";
 }
 
 
@@ -150,6 +157,7 @@ void moveBackward() {
   digitalWrite(IN4, HIGH);
 
   currentCommand = 'B';
+  roverStatus = "MOVING REV";
 }
 
 
@@ -164,6 +172,7 @@ void turnLeft() {
   digitalWrite(IN4, LOW);
 
   currentCommand = 'L';
+  roverStatus = "TURNING L";
 }
 
 
@@ -178,6 +187,7 @@ void turnRight() {
   digitalWrite(IN4, HIGH);
 
   currentCommand = 'R';
+  roverStatus = "TURNING R";
 }
 
 
@@ -294,10 +304,16 @@ void motorSafetyCheck() {
 void initializeMPU6050() {
 
   Wire.beginTransmission(MPU6050_ADDR);
+  byte err = Wire.endTransmission();
 
+  if (err != 0) {
+    Serial.println("MPU6050 not detected at 0x68 (Check I2C SDA/SCL wiring or AD0).");
+    return;
+  }
+
+  Wire.beginTransmission(MPU6050_ADDR);
   Wire.write(0x6B);
   Wire.write(0x00);
-
   Wire.endTransmission(true);
 
   // Accelerometer ±2g
@@ -312,7 +328,7 @@ void initializeMPU6050() {
   Wire.write(0x00);
   Wire.endTransmission(true);
 
-  Serial.println("MPU6050 initialized");
+  Serial.println("MPU6050 initialized successfully.");
 }
 
 
@@ -322,9 +338,14 @@ void readMPU6050() {
 
   Wire.beginTransmission(MPU6050_ADDR);
   Wire.write(0x3B);
-  Wire.endTransmission(false);
+  byte err = Wire.endTransmission(false);
 
-  Wire.requestFrom(MPU6050_ADDR, 14, true);
+  if (err != 0) {
+    // Sensor not responding - avoid Wire.requestFrom NACK error
+    return;
+  }
+
+  Wire.requestFrom((uint8_t)MPU6050_ADDR, (size_t)14, true);
 
   if (Wire.available() < 14) {
     return;
@@ -570,71 +591,27 @@ void getCPSI() {
   // Exact fields can vary with modem firmware/operator.
   // ----------------------------------------------------------
 
-  if (fieldCount > 0) {
+  // ----------------------------------------------------------
+  // Direct SIMCOM A7670C CPSI field mapping:
+  // fields[0]: System Mode (LTE)
+  // fields[1]: Operation Mode (Online)
+  // fields[2]: MCC-MNC (e.g. 404-45)
+  // fields[3]: TAC / Cell Hex (e.g. 0x23DA)
+  // fields[4]: Cell ID (e.g. 103510540)
+  // fields[6]: Band (e.g. EUTRAN-BAND3)
+  // fields[7]: EARFCN (e.g. 1301)
+  // ----------------------------------------------------------
+
+  if (fieldCount >= 8) {
+    if (fields[0].length() > 0) networkType = fields[0];
+    if (fields[1].length() > 0) registration = fields[1];
+    if (fields[2].length() > 0) mccmnc = fields[2];
+    if (fields[3].length() > 0) cellHex = fields[3];
+    if (fields[4].length() > 0) cellID = fields[4];
+    if (fields[6].length() > 0) band = fields[6];
+    if (fields[7].length() > 0) earfcn = fields[7];
+  } else if (fieldCount > 0) {
     networkType = fields[0];
-  }
-
-  // ----------------------------------------------------------
-  // Search fields for MCC/MNC-like value
-  // and LTE-related values.
-  // ----------------------------------------------------------
-
-  for (int i = 0; i < fieldCount; i++) {
-
-    String f = fields[i];
-
-    // MCCMNC often appears as 5 or 6 digits
-    bool allDigits = true;
-
-    for (int j = 0; j < f.length(); j++) {
-
-      if (!isDigit(f.charAt(j))) {
-        allDigits = false;
-        break;
-      }
-    }
-
-    if (allDigits) {
-
-      if (f.length() == 5 || f.length() == 6) {
-
-        if (mccmnc == "--") {
-          mccmnc = f;
-        }
-      }
-    }
-
-    // --------------------------------------------------------
-    // Look for EARFCN
-    // --------------------------------------------------------
-
-    if (f.indexOf("EARFCN") >= 0) {
-
-      int colon2 = f.indexOf(':');
-
-      if (colon2 >= 0) {
-
-        earfcn = f.substring(colon2 + 1);
-        earfcn.trim();
-      }
-    }
-
-    // --------------------------------------------------------
-    // Look for BAND
-    // --------------------------------------------------------
-
-    if (f.indexOf("BAND") >= 0 ||
-        f.indexOf("Band") >= 0 ||
-        f.indexOf("band") >= 0) {
-
-      int colon2 = f.indexOf(':');
-
-      if (colon2 >= 0) {
-
-        band = f.substring(colon2 + 1);
-        band.trim();
-      }
-    }
   }
 
   // ----------------------------------------------------------
@@ -979,7 +956,7 @@ void sendJSON() {
   // ----------------------------------------------------------
 
   json += "\"rover\":\"";
-  json += currentCommand;
+  json += roverStatus;
   json += "\",";
 
   json += "\"command\":\"";
@@ -1004,86 +981,97 @@ void sendJSON() {
 
 void updateOLED() {
 
-  display.clearDisplay();
+  // Auto-switch OLED screen pages every 3 seconds
+  if (millis() - lastOLEDPageSwitch >= OLED_PAGE_INTERVAL) {
+    lastOLEDPageSwitch = millis();
+    oledPage = (oledPage + 1) % 2;
+  }
 
+  display.clearDisplay();
   display.setTextSize(1);
   display.setTextColor(SSD1306_WHITE);
 
-  // ----------------------------------------------------------
-  // Line 1 - Network
-  // ----------------------------------------------------------
+  if (oledPage == 0) {
+    // --------------------------------------------------------
+    // PAGE 1: MPU6050 INERTIAL MOTION & GPS NAVIGATION
+    // --------------------------------------------------------
+    display.setCursor(0, 0);
+    display.println("--- MPU6050 & GPS ---");
 
-  display.setCursor(0, 0);
+    display.setCursor(0, 11);
+    display.print("A:");
+    display.print(ax, 1);
+    display.print(",");
+    display.print(ay, 1);
+    display.print(",");
+    display.println(az, 1);
 
-  display.print("NET: ");
+    display.setCursor(0, 22);
+    display.print("G:");
+    display.print(gx, 0);
+    display.print(",");
+    display.print(gy, 0);
+    display.print(",");
+    display.println(gz, 0);
 
-  display.println(networkType);
+    display.setCursor(0, 33);
+    display.print("T:");
+    display.print(temperature, 1);
+    display.print("C ");
+    display.print("ROV:");
+    display.println(roverStatus);
 
-  // ----------------------------------------------------------
-  // Line 2 - Signal
-  // ----------------------------------------------------------
+    display.setCursor(0, 44);
+    if (gps.location.isValid()) {
+      display.print("L:");
+      display.print(gps.location.lat(), 4);
+      display.print(",");
+      display.println(gps.location.lng(), 4);
+    } else {
+      display.println("GPS: SEARCHING...");
+    }
 
-  display.setCursor(0, 10);
-
-  display.print("CSQ:");
-
-  display.print(csq);
-
-  display.print(" R:");
-
-  display.print(rsrp, 0);
-
-  // ----------------------------------------------------------
-  // Line 3 - RSRQ
-  // ----------------------------------------------------------
-
-  display.setCursor(0, 20);
-
-  display.print("RSRQ:");
-
-  display.print(rsrq, 1);
-
-  display.print(" B:");
-
-  display.println(band);
-
-  // ----------------------------------------------------------
-  // Line 4 - GPS
-  // ----------------------------------------------------------
-
-  display.setCursor(0, 30);
-
-  display.print("SAT:");
-
-  if (gps.satellites.isValid()) {
-    display.print(gps.satellites.value());
-  } else {
-    display.print("--");
-  }
-
-  // ----------------------------------------------------------
-  // Line 5 - Rover
-  // ----------------------------------------------------------
-
-  display.setCursor(0, 40);
-
-  display.print("ROVER: ");
-
-  display.println(currentCommand);
-
-  // ----------------------------------------------------------
-  // Line 6 - WiFi
-  // ----------------------------------------------------------
-
-  display.setCursor(0, 50);
-
-  if (WiFi.status() == WL_CONNECTED) {
-
-    display.print("WiFi OK");
+    display.setCursor(0, 55);
+    display.print("SAT: ");
+    if (gps.satellites.isValid()) {
+      display.print(gps.satellites.value());
+    } else {
+      display.print("0");
+    }
+    display.println("    [P1/2]");
 
   } else {
+    // --------------------------------------------------------
+    // PAGE 2: 4G LTE MODEM & NETWORK STATUS
+    // --------------------------------------------------------
+    display.setCursor(0, 0);
+    display.println("--- 4G LTE STATUS ---");
 
-    display.print("WiFi OFF");
+    display.setCursor(0, 11);
+    display.print("NET: ");
+    display.print(networkType);
+    display.print(" ");
+    display.println(registration);
+
+    display.setCursor(0, 22);
+    display.print("CSQ:");
+    display.print(csq);
+    display.print("  B:");
+    display.println(band);
+
+    display.setCursor(0, 33);
+    display.print("RSRP: ");
+    display.print(rsrp, 0);
+    display.println(" dBm");
+
+    display.setCursor(0, 44);
+    display.print("RSRQ: ");
+    display.print(rsrq, 1);
+    display.print("dB ");
+    display.println(roverStatus);
+
+    display.setCursor(0, 55);
+    display.print("AP:ROVER_ESP32  [P2/2]");
   }
 
   display.display();
@@ -1091,58 +1079,34 @@ void updateOLED() {
 
 
 // ============================================================
-//                    WIFI CONNECTION
+//              WIFI AP SETUP (INSTANT & RELIABLE)
 // ============================================================
 
 void connectWiFi() {
 
   Serial.println();
-  Serial.println("================================");
-  Serial.println("Connecting to phone hotspot...");
-  Serial.println("================================");
+  Serial.println("======================================");
+  Serial.println("Starting ESP32 Access Point (AP Mode)...");
+  Serial.println("======================================");
 
-  WiFi.mode(WIFI_STA);
+  WiFi.mode(WIFI_AP);
+  WiFi.softAP(AP_SSID, AP_PASSWORD);
 
-  WiFi.begin(
-    WIFI_SSID,
-    WIFI_PASSWORD
-  );
+  IPAddress myIP = WiFi.softAPIP();
 
-  unsigned long start = millis();
-
-  while (
-    WiFi.status() != WL_CONNECTED &&
-    millis() - start < 20000
-  ) {
-
-    delay(500);
-
-    Serial.print(".");
-  }
+  Serial.println("WiFi Access Point ACTIVE!");
+  Serial.print("SSID: ");
+  Serial.println(AP_SSID);
+  Serial.print("Password: ");
+  Serial.println(AP_PASSWORD);
+  Serial.print("Fixed ESP32 IP address: ");
+  Serial.println(myIP); // 192.168.4.1
 
   Serial.println();
-
-  if (WiFi.status() == WL_CONNECTED) {
-
-    Serial.println("WiFi connected!");
-
-    Serial.print("SSID: ");
-    Serial.println(WiFi.SSID());
-
-    Serial.print("ESP32 IP address: ");
-    Serial.println(WiFi.localIP());
-
-    Serial.print("Gateway: ");
-    Serial.println(WiFi.gatewayIP());
-
-    Serial.print("Signal strength: ");
-    Serial.print(WiFi.RSSI());
-    Serial.println(" dBm");
-
-  } else {
-
-    Serial.println("WiFi connection failed.");
-  }
+  Serial.print(">>> Connect dashboard to: ");
+  Serial.print(myIP);
+  Serial.println(":5000 <<<");
+  Serial.println("======================================");
 }
 
 
@@ -1151,17 +1115,8 @@ void connectWiFi() {
 // ============================================================
 
 void checkWiFi() {
-
-  if (WiFi.status() != WL_CONNECTED) {
-
-    Serial.println("WiFi disconnected.");
-
-    stopMotors();
-
-    connectWiFi();
-
-    return;
-  }
+  // In AP Mode, the ESP32 is its own host.
+  // No disconnection loops or 20-second blocking delays!
 }
 
 

@@ -14,19 +14,45 @@ import {
   Download,
   Trash2,
   Settings,
-  Radio,
   Usb,
-  AlertTriangle,
-  RefreshCw,
   CheckCircle2,
+  RefreshCw,
+  AlertCircle,
 } from 'lucide-react';
 
+const defaultTelemetry: TelemetryData = {
+  lat: 0,
+  lon: 0,
+  sat: 0,
+  network: '--',
+  registration: '--',
+  mccmnc: '--',
+  cell_hex: '--',
+  cell_id: '--',
+  band: '--',
+  earfcn: '--',
+  csq: -1,
+  rsrp: 0,
+  rsrq: 0,
+  ax: 0,
+  ay: 0,
+  az: 0,
+  gx: 0,
+  gy: 0,
+  gz: 0,
+  temperature: 0,
+  rover: 'STOPPED',
+  command: 'S',
+};
+
 export function App() {
-  const [data, setData] = useState<TelemetryData | null>(null);
+  const [data, setData] = useState<TelemetryData>(defaultTelemetry);
+  const [hasReceivedPackets, setHasReceivedPackets] = useState<boolean>(false);
   const [history, setHistory] = useState<HistoryRecord[]>([]);
   const [currentCommand, setCurrentCommand] = useState<RoverDirection>('S');
   const [roverStatus, setRoverStatus] = useState<string>('STOPPED');
-  const [isConnected, setIsConnected] = useState<boolean>(false);
+  const [isTcpConnected, setIsTcpConnected] = useState<boolean>(false);
+  const [isSerialConnected, setIsSerialConnected] = useState<boolean>(false);
   const [connectionStatus, setConnectionStatus] = useState<
     'connected' | 'connecting' | 'disconnected' | 'error'
   >('disconnected');
@@ -34,17 +60,19 @@ export function App() {
   const [lastCommandFeedback, setLastCommandFeedback] = useState<string | undefined>(undefined);
   const [isConnModalOpen, setIsConnModalOpen] = useState<boolean>(false);
   const [isRawModalOpen, setIsRawModalOpen] = useState<boolean>(false);
+  const [serialNotice, setSerialNotice] = useState<string | null>(null);
 
   // Default IP and port
   const defaultIp = (import.meta as any).env?.VITE_ROVER_DEFAULT_IP || '192.168.4.1';
   const defaultPort = Number((import.meta as any).env?.VITE_ROVER_DEFAULT_PORT) || 5000;
   const [roverIp, setRoverIp] = useState<string>(defaultIp);
   const [roverPort, setRoverPort] = useState<number>(defaultPort);
-  const [isSerialConnected, setIsSerialConnected] = useState<boolean>(false);
 
   // Serial port ref
   const serialPortRef = useRef<any>(null);
   const serialReaderRef = useRef<any>(null);
+
+  const isConnected = isSerialConnected || isTcpConnected || hasReceivedPackets;
 
   // Add data point to history (keep last 100 points matching Streamlit app.py)
   const appendHistory = useCallback((telemetry: TelemetryData) => {
@@ -98,13 +126,21 @@ export function App() {
     } catch {
       // ignore
     }
-    setIsConnected(false);
-    setConnectionStatus('disconnected');
-  }, []);
+    setIsTcpConnected(false);
+    if (!isSerialConnected) {
+      setConnectionStatus('disconnected');
+    }
+  }, [isSerialConnected]);
 
-  // Check initial connection status & auto-connect on startup
+  // Only attempt auto-connect over TCP if running locally on localhost
   useEffect(() => {
-    handleConnectRover(roverIp, roverPort);
+    const isLocal =
+      typeof window !== 'undefined' &&
+      (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
+
+    if (isLocal) {
+      handleConnectRover(roverIp, roverPort);
+    }
   }, []);
 
   // Listen to SSE stream from backend TCP bridge
@@ -117,25 +153,29 @@ export function App() {
         if (parsed) {
           if (parsed._status) {
             if (parsed._status === 'connected') {
-              setIsConnected(true);
+              setIsTcpConnected(true);
               setConnectionStatus('connected');
               setLastError(undefined);
             } else if (parsed._status === 'disconnected') {
-              setIsConnected(false);
-              setConnectionStatus('disconnected');
+              setIsTcpConnected(false);
+              // Only mark disconnected if serial is also not connected
+              if (!serialPortRef.current) {
+                setConnectionStatus('disconnected');
+              }
               if (parsed.error) {
                 setLastError(parsed.error);
               }
             }
           } else {
-            // Valid telemetry packet received from ESP32!
-            setIsConnected(true);
+            // Valid telemetry packet received from ESP32 via TCP bridge!
+            setIsTcpConnected(true);
+            setHasReceivedPackets(true);
             setConnectionStatus('connected');
             setData(parsed as TelemetryData);
             appendHistory(parsed as TelemetryData);
 
             if (parsed.command) {
-              setCurrentCommand(parsed.command);
+              setCurrentCommand(parsed.command as RoverDirection);
             }
             if (parsed.rover) {
               setRoverStatus(parsed.rover);
@@ -145,10 +185,6 @@ export function App() {
       } catch {
         // ignore parse error
       }
-    };
-
-    eventSource.onerror = () => {
-      // Stream error
     };
 
     return () => {
@@ -162,29 +198,26 @@ export function App() {
       setCurrentCommand(command);
       const directionLabel =
         command === 'F'
-          ? 'FORWARD'
+          ? 'MOVING FWD'
           : command === 'B'
-          ? 'BACKWARD'
+          ? 'MOVING REV'
           : command === 'L'
-          ? 'LEFT'
+          ? 'TURNING L'
           : command === 'R'
-          ? 'RIGHT'
+          ? 'TURNING R'
           : 'STOPPED';
       setRoverStatus(directionLabel);
 
       // Instantly reflect command and rover status in data
-      setData((prev) => {
-        if (!prev) return null;
-        return {
-          ...prev,
-          command,
-          rover: directionLabel,
-        };
-      });
+      setData((prev) => ({
+        ...prev,
+        command,
+        rover: directionLabel,
+      }));
 
       const timeStr = new Date().toTimeString().split(' ')[0];
 
-      // 1. Send via USB WebSerial if connected
+      // 1. Send via USB WebSerial if active
       if (serialPortRef.current && serialPortRef.current.writable) {
         try {
           const writer = serialPortRef.current.writable.getWriter();
@@ -193,6 +226,7 @@ export function App() {
           writer.releaseLock();
           setLastCommandFeedback(`[${timeStr}] Sent '${command}' via USB Serial`);
         } catch (err: any) {
+          console.error('Serial write failed:', err);
           setLastCommandFeedback(`[${timeStr}] USB Serial error: ${err.message}`);
         }
       }
@@ -221,6 +255,8 @@ export function App() {
 
   // Direct WebSerial connection for physical USB CP210x connection
   const handleConnectSerial = async () => {
+    setSerialNotice(null);
+
     if (isSerialConnected && serialPortRef.current) {
       try {
         if (serialReaderRef.current) {
@@ -236,7 +272,7 @@ export function App() {
     }
 
     if (!('serial' in navigator)) {
-      alert('WebSerial is not supported in this browser. Please use Chrome, Edge, or Opera.');
+      alert('WebSerial is not supported in this browser. Please open in Google Chrome, Edge, or Opera.');
       return;
     }
 
@@ -245,8 +281,10 @@ export function App() {
       await port.open({ baudRate: 115200 });
       serialPortRef.current = port;
       setIsSerialConnected(true);
-      setIsConnected(true);
+      setHasReceivedPackets(true);
       setConnectionStatus('connected');
+      setLastError(undefined);
+      setSerialNotice('Connected via USB Serial (115200 baud). Live telemetry active!');
 
       // Read serial loop
       const textDecoder = new TextDecoderStream();
@@ -268,13 +306,19 @@ export function App() {
 
               for (const line of lines) {
                 const trimmed = line.trim();
-                if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+                const s = trimmed.indexOf('{');
+                const e = trimmed.lastIndexOf('}');
+                if (s >= 0 && e > s) {
                   try {
-                    const parsed: TelemetryData = JSON.parse(trimmed);
-                    setData(parsed);
-                    appendHistory(parsed);
-                    if (parsed.command) setCurrentCommand(parsed.command as RoverDirection);
-                    if (parsed.rover) setRoverStatus(parsed.rover);
+                    const jsonStr = trimmed.substring(s, e + 1);
+                    const parsed: TelemetryData = JSON.parse(jsonStr);
+                    if ('rover' in parsed || 'csq' in parsed || 'ax' in parsed || 'lat' in parsed) {
+                      setData(parsed);
+                      appendHistory(parsed);
+                      setHasReceivedPackets(true);
+                      if (parsed.command) setCurrentCommand(parsed.command as RoverDirection);
+                      if (parsed.rover) setRoverStatus(parsed.rover);
+                    }
                   } catch {
                     // ignore malformed line
                   }
@@ -288,12 +332,25 @@ export function App() {
           reader.releaseLock();
         }
       })();
-    } catch (err) {
+    } catch (err: any) {
       console.error('Serial connection failed:', err);
+      let errorMsg = err.message || 'Serial connection failed.';
+      if (
+        errorMsg.includes('Failed to open') ||
+        errorMsg.includes('Access denied') ||
+        errorMsg.includes('in use') ||
+        errorMsg.includes('busy')
+      ) {
+        errorMsg =
+          'COM Port is Busy! Please CLOSE the Arduino IDE Serial Monitor so Chrome can open the USB serial port.';
+      }
+      setLastError(errorMsg);
+      setSerialNotice(errorMsg);
+      alert(errorMsg);
     }
   };
 
-  // Export history to CSV matching Streamlit
+  // Export history to CSV
   const exportCsv = () => {
     if (history.length === 0) return;
     const headers = ['time', 'rsrp', 'rsrq', 'csq', 'lat', 'lon'];
@@ -367,51 +424,38 @@ export function App() {
             >
               <span
                 className={`w-2 h-2 rounded-full ${
-                  isConnected
-                    ? 'bg-emerald-400 animate-pulse'
-                    : connectionStatus === 'connecting'
-                    ? 'bg-amber-400 animate-ping'
-                    : 'bg-rose-400'
+                  isConnected ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'
                 }`}
               ></span>
               <span className="font-medium">
                 {isSerialConnected
-                  ? 'USB Serial'
-                  : isConnected
-                  ? `Connected: ${roverIp}`
-                  : connectionStatus === 'connecting'
-                  ? `Connecting to ${roverIp}...`
+                  ? 'USB Serial Connected'
+                  : isTcpConnected
+                  ? `Wi-Fi AP: ${roverIp}`
+                  : hasReceivedPackets
+                  ? 'Receiving Telemetry'
                   : `Disconnected (${roverIp})`}
               </span>
               <Settings className="w-3.5 h-3.5 text-slate-400 ml-1" />
             </button>
 
-            {/* Quick Reconnect */}
-            {!isConnected && !isSerialConnected && (
-              <button
-                onClick={() => handleConnectRover(roverIp, roverPort)}
-                disabled={connectionStatus === 'connecting'}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-xs font-semibold text-white transition-colors shadow-sm cursor-pointer"
-                title="Retry connecting to ESP32 TCP socket"
-              >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${
-                    connectionStatus === 'connecting' ? 'animate-spin' : ''
-                  }`}
-                />
-                <span>Retry</span>
-              </button>
-            )}
-
             {/* Direct USB Serial Quick Button */}
-            {!isSerialConnected && typeof navigator !== 'undefined' && 'serial' in navigator && (
+            {typeof navigator !== 'undefined' && 'serial' in navigator && (
               <button
                 onClick={handleConnectSerial}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 transition-colors shadow-sm cursor-pointer"
-                title="Connect via USB cable (WebSerial / 115200)"
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors shadow-sm cursor-pointer ${
+                  isSerialConnected
+                    ? 'bg-emerald-600/30 text-emerald-300 border-emerald-500/40 hover:bg-emerald-600/40'
+                    : 'bg-indigo-600 hover:bg-indigo-500 text-white border-indigo-500'
+                }`}
+                title={
+                  isSerialConnected
+                    ? 'Click to disconnect USB serial'
+                    : 'Connect directly to ESP32 COM port over USB cable'
+                }
               >
-                <Usb className="w-3.5 h-3.5 text-blue-400" />
-                <span className="hidden md:inline">USB</span> Serial
+                <Usb className="w-3.5 h-3.5" />
+                <span>{isSerialConnected ? 'Disconnect USB' : 'Connect USB Serial'}</span>
               </button>
             )}
 
@@ -439,114 +483,24 @@ export function App() {
         </div>
       </header>
 
+      {/* Notice Banner if COM port busy or error */}
+      {serialNotice && (
+        <div className="bg-amber-950/40 border-b border-amber-800/50 px-4 py-2 text-xs text-amber-200 flex items-center justify-between">
+          <div className="max-w-7xl mx-auto flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+            <span>{serialNotice}</span>
+          </div>
+          <button
+            onClick={() => setSerialNotice(null)}
+            className="text-amber-400 hover:text-white ml-2 text-sm"
+          >
+            &times;
+          </button>
+        </div>
+      )}
+
       {/* Main Dashboard Workspace */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
-        {/* Hardware Connection Banner if no telemetry data yet */}
-        {!data && (
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl space-y-4">
-            <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-              <div className="flex items-start gap-3.5">
-                <div className="p-2.5 rounded-xl bg-indigo-500/10 border border-indigo-500/20 text-indigo-400 shrink-0">
-                  <Radio className="w-6 h-6 animate-pulse" />
-                </div>
-                <div>
-                  <h3 className="text-base font-bold text-white flex items-center gap-2">
-                    <span>Awaiting Telemetry Packets from ESP32</span>
-                    <span className="text-[10px] px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 font-mono">
-                      Rover_Main_Sketch2
-                    </span>
-                  </h3>
-                  <p className="text-xs text-slate-400 mt-1 max-w-2xl leading-relaxed">
-                    The dashboard is ready to receive live telemetry from the ESP32 (A7670C LTE modem, TinyGPS NEO-6M, and MPU6050 IMU) and transmit motor drive commands.
-                  </p>
-                </div>
-              </div>
-
-              {/* Quick Config Inputs */}
-              <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
-                <input
-                  type="text"
-                  value={roverIp}
-                  onChange={(e) => setRoverIp(e.target.value)}
-                  placeholder="ESP32 IP (e.g. 192.168.43.120)"
-                  className="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500 min-w-[180px]"
-                />
-                <input
-                  type="number"
-                  value={roverPort}
-                  onChange={(e) => setRoverPort(Number(e.target.value) || 5000)}
-                  placeholder="5000"
-                  className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white font-mono w-20 focus:outline-none focus:border-indigo-500"
-                />
-                <button
-                  onClick={() => handleConnectRover(roverIp, roverPort)}
-                  disabled={connectionStatus === 'connecting'}
-                  className="px-3.5 py-1.5 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 text-white rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 shadow-md cursor-pointer"
-                >
-                  <RefreshCw
-                    className={`w-3.5 h-3.5 ${
-                      connectionStatus === 'connecting' ? 'animate-spin' : ''
-                    }`}
-                  />
-                  <span>Connect</span>
-                </button>
-              </div>
-            </div>
-
-            {/* Guide steps */}
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 pt-2 border-t border-slate-800/80 text-xs">
-              <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-indigo-600/30 text-indigo-400 font-bold text-[11px] flex items-center justify-center shrink-0">
-                  1
-                </span>
-                <div>
-                  <span className="font-semibold text-slate-200 block mb-0.5">
-                    Check Wi-Fi Hotspot
-                  </span>
-                  <p className="text-[11px] text-slate-400">
-                    In <code className="text-indigo-300">Rover_Main_Sketch2.ino</code>, ensure <code className="text-slate-300">WIFI_SSID</code> &amp; <code className="text-slate-300">WIFI_PASSWORD</code> match your phone/router hotspot.
-                  </p>
-                </div>
-              </div>
-
-              <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-indigo-600/30 text-indigo-400 font-bold text-[11px] flex items-center justify-center shrink-0">
-                  2
-                </span>
-                <div>
-                  <span className="font-semibold text-slate-200 block mb-0.5">
-                    Get IP from Serial Monitor
-                  </span>
-                  <p className="text-[11px] text-slate-400">
-                    Open Arduino Serial Monitor (115200 baud). Find: <code className="text-indigo-300">Connect dashboard to: [IP]:5000</code>.
-                  </p>
-                </div>
-              </div>
-
-              <div className="bg-slate-950/60 border border-slate-800 rounded-xl p-3 flex items-start gap-2.5">
-                <span className="w-5 h-5 rounded-full bg-indigo-600/30 text-indigo-400 font-bold text-[11px] flex items-center justify-center shrink-0">
-                  3
-                </span>
-                <div>
-                  <span className="font-semibold text-slate-200 block mb-0.5">
-                    Direct USB WebSerial Option
-                  </span>
-                  <p className="text-[11px] text-slate-400">
-                    Or simply plug the ESP32 via USB and click <strong>USB Serial</strong> above to stream and drive directly over cable.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {lastError && (
-              <div className="bg-rose-950/30 border border-rose-800/40 rounded-lg p-2.5 text-xs text-rose-300 flex items-center gap-2">
-                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
-                <span>Notice: {lastError}. If testing locally on the same Wi-Fi, run the dashboard on your laptop.</span>
-              </div>
-            )}
-          </div>
-        )}
-
         {/* Top Grid: LTE Network Status & GPS Status */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-2">

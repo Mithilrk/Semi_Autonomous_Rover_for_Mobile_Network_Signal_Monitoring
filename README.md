@@ -1,6 +1,7 @@
-# Mobile Network Monitoring Rover — Dashboard & Firmware Guide (Sketch 2)
+# Mobile Network Monitoring Rover — Dashboard & Firmware Guide
 
-A real-time telemetry, signal quality monitoring, and motor control dashboard for the ESP32 mobile rover using firmware **`Rover_Main_Sketch2.ino`**. The rover analyzes 4G LTE cellular coverage (SIMCOM A7670C), tracks GPS location (TinyGPSPlus), measures 6-DOF inertial dynamics (MPU6050 IMU), displays metrics on a dual-page SSD1306 OLED screen, and operates dual DC motors via an L298N driver.
+A real-time telemetry, signal quality monitoring, and motor control dashboard for the ESP32 mobile rover.  
+**Official Firmware:** `/Dashboard/Rover_Main_Sketch2/Rover_Main_Sketch2.ino` *(All obsolete sketches have been cleaned up; Sketch 2 is the sole active firmware).*
 
 ---
 
@@ -8,67 +9,100 @@ A real-time telemetry, signal quality monitoring, and motor control dashboard fo
 
 | Component | Function | Pins / Interface |
 |---|---|---|
-| **ESP32 DevKit** | Master microcontroller & TCP socket server | Wi-Fi Station (STA) mode, UART0 (USB) |
+| **ESP32 DevKit** | Master microcontroller & Wi-Fi Access Point (AP) | Wi-Fi 802.11 b/g/n (`192.168.4.1:5000`), USB UART0 |
 | **SIMCOM A7670C** | 4G LTE modem (RSRP, RSRQ, CSQ, Band, Cell ID, Net) | UART1 (`RX: GPIO 16`, `TX: GPIO 17`), 115200 baud |
 | **NEO-6M GPS** | Satellite positioning (Latitude, Longitude, Sat count) | UART2 (`RX: GPIO 32`, `TX: GPIO 33`), 9600 baud |
 | **MPU6050 IMU** | 3-axis Accel (g), 3-axis Gyro (°/s), Temperature (°C) | I2C (`SDA: GPIO 21`, `SCL: GPIO 22`), Address `0x68` |
-| **SSD1306 OLED** | 128×64 Monochrome status display | I2C (`SDA: GPIO 21`, `SCL: GPIO 22`), Address `0x3C` |
+| **SSD1306 OLED** | 128×64 Dual-Page auto-cycling status display | I2C (`SDA: GPIO 21`, `SCL: GPIO 22`), Address `0x3C` |
 | **L298N Motor Driver** | Dual DC motors differential drive (`F`, `B`, `L`, `R`, `S`) | `IN1: 27`, `IN2: 14`, `IN3: 26`, `IN4: 13` |
 
 ---
 
-## 🚀 How to Connect & Run with `Rover_Main_Sketch2.ino`
+## 🚗 Rover Movement Statuses
 
-### Method 1: Wirelessly via Wi-Fi Hotspot
+The firmware tracks both the raw 1-byte command (`'F'`, `'B'`, `'L'`, `'R'`, `'S'`) and the human-readable string `roverStatus`:
 
-1. **Configure Wi-Fi in Firmware**:
-   - In `/Dashboard/Rover_Main_Sketch2/Rover_Main_Sketch2.ino`:
-     ```cpp
-     const char* WIFI_SSID = "NAANE";       // Set to your phone or router hotspot
-     const char* WIFI_PASSWORD = "12345678"; // Hotspot password
-     ```
-2. **Flash & Check Serial Monitor**:
-   - Open Arduino IDE, flash the ESP32, and open the Serial Monitor at **115200 baud**.
-   - Note the printed IP address:
-     ```
-     WiFi connected!
-     ESP32 IP address: 192.168.43.120
-     Connect dashboard to: 192.168.43.120:5000
-     ```
-3. **Launch the Dashboard**:
-   ```bash
-   npm run dev
+| Command Byte | Movement Status String | Motor Pin Outputs | Description |
+|:---:|:---|:---|:---|
+| `'S'` | `STOPPED` | `IN1:L, IN2:L, IN3:L, IN4:L` | All motors powered off / idle |
+| `'F'` | `MOVING FWD` | `IN1:H, IN2:L, IN3:H, IN4:L` | Both tracks/wheels driving forward |
+| `'B'` | `MOVING REV` | `IN1:L, IN2:H, IN3:L, IN4:H` | Both tracks/wheels driving backward |
+| `'L'` | `TURNING L` | `IN1:L, IN2:H, IN3:H, IN4:L` | Skid-steer differential turn left |
+| `'R'` | `TURNING R` | `IN1:H, IN2:L, IN3:L, IN4:H` | Skid-steer differential turn right |
+
+### Where is Rover Status Displayed?
+1. **Physical OLED Screen (SSD1306)**:
+   - **Page 1 (Motion & GPS)**: `T: 32.4C  ROV: MOVING FWD`
+   - **Page 2 (4G LTE Status)**: `RSRQ: -10.0dB  MOVING FWD`
+2. **Telemetry JSON Stream**:
+   ```json
+   {
+     "rover": "MOVING FWD",
+     "command": "F",
+     "csq": 25,
+     "rsrp": -92.00,
+     "rsrq": -10.00,
+     ...
+   }
    ```
-4. **Connect**:
-   - Open `http://localhost:3000`.
-   - Enter your ESP32's IP address (e.g. `192.168.43.120`) in the connection bar or settings modal and click **Connect**.
-   - Telemetry packets stream every 5 seconds, and motor commands dispatch in real-time.
+3. **Web Dashboard**:
+   - Status badge in the **Motor Control Card** pulses green (`MOVING FWD`) while moving and grays out when `STOPPED`.
+   - The on-screen **SSD1306 OLED Emulator** mirrors the exact text.
 
 ---
+
+## 📺 Dual-Page OLED Auto-Cycling (3 Seconds)
+
+The SSD1306 OLED screen automatically switches every 3 seconds (`OLED_PAGE_INTERVAL = 3000ms`):
+
+### Page 1: MPU6050 Motion & GPS Navigation `[P1/2]`
+```text
+--- MPU6050 & GPS ---
+A:-0.1, 0.6, 0.8
+G:3, 2, 0
+T:32.4C ROV:MOVING FWD
+L:19.0760, 72.8774  (or GPS: SEARCHING...)
+SAT: 8         [P1/2]
+```
+
+### Page 2: 4G LTE Modem & Cellular Status `[P2/2]`
+```text
+--- 4G LTE STATUS ---
+NET: LTE Online
+CSQ:25  B:EUTRAN-BAND3
+RSRP: -92 dBm
+RSRQ: -10.0 dB MOVING FWD
+AP:ROVER_ESP32  [P2/2]
+```
+
+---
+
+## 🚀 How to Connect & Drive
+
+### Method 1: Wireless via ESP32 Access Point (Recommended)
+1. Flash **`Rover_Main_Sketch2.ino`** to your ESP32.
+2. The ESP32 starts its own Wi-Fi Access Point in 0.1 seconds:
+   - **SSID:** `ROVER_ESP32`
+   - **Password:** `rover123`
+   - **IP:** `192.168.4.1` (TCP Server Port: `5000`)
+3. Connect your laptop Wi-Fi to **`ROVER_ESP32`**.
+4. Run the dashboard (`npm run dev`) on your laptop and open `http://localhost:3000`.
+5. The dashboard connects to `192.168.4.1:5000` automatically.
 
 ### Method 2: Direct USB Cable (WebSerial)
-
-1. Connect the ESP32 to your computer with a USB cable.
-2. Open the dashboard in Google Chrome, Microsoft Edge, or Opera.
-3. Click the **USB Serial** button in the header (or in Connection Settings).
-4. Select your ESP32 COM port and click **Connect**.
-5. Telemetry streams and WASD controls transmit directly through USB at 115200 baud!
+1. Plug the ESP32 into your laptop via USB.
+2. **Make sure the Arduino IDE Serial Monitor is closed** (so the COM port is free).
+3. Open the dashboard in Google Chrome, Microsoft Edge, or Opera.
+4. Click **Connect USB Serial** in the top-right header and select your ESP32 COM port.
+5. Live telemetry streams over cable, and WASD controls drive the rover directly over serial at 115200 baud!
 
 ---
 
-## 🎮 Rover Motor Controls & Safety Heartbeat
+## 🎮 Driving Controls
+- **W** or **↑**: Forward (`'F'`)
+- **S** or **↓**: Backward (`'B'`)
+- **A** or **←**: Turn Left (`'L'`)
+- **D** or **→**: Turn Right (`'R'`)
+- **Space** or **Esc**: Emergency Stop (`'S'`)
 
-| Key / Control | Action | ESP32 Command Byte |
-|---|---|---|
-| **W** or **↑** | Drive Forward | `'F'` |
-| **S** or **↓** | Drive Backward | `'B'` |
-| **A** or **←** | Turn Left | `'L'` |
-| **D** or **→** | Turn Right | `'R'` |
-| **Space** or **Esc** | Emergency Halt | `'S'` |
-
-### Why were controls stopping before, and how is it fixed?
-- **Heartbeat Protection**: `Rover_Main_Sketch2.ino` includes an automatic safety check (`COMMAND_TIMEOUT = 1500ms`). If no command was received for over 1.5 seconds, the ESP32 automatically halted motors.
-- The dashboard now sends a continuous **250ms heartbeat pulse** while holding down WASD or arrow keys, so the rover drives smoothly without stuttering.
-- **Two Drive Modes**:
-  - **Hold to Move (Default)**: Rover drives while you hold down the key or on-screen button, and stops immediately when you release.
-  - **Toggle / Continuous**: Press once to drive continuously; press Space or click STOP to halt.
+The dashboard features **Hold-to-Move** with an active 250ms heartbeat, preventing the ESP32 safety timeout (`COMMAND_TIMEOUT = 1500ms`) from halting the rover while holding down keys. Releasing any key immediately halts the rover.

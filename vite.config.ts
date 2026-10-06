@@ -41,13 +41,13 @@ function roverTcpPlugin(): Plugin {
     const socket = new net.Socket();
     tcpClient = socket;
 
-    // 4 second timeout on initial connection
-    socket.setTimeout(5000);
+    // 3 second connection timeout to prevent hanging sockets
+    socket.setTimeout(3000);
 
     socket.connect(port, host, () => {
       isConnected = true;
       lastError = null;
-      console.log(`[RoverBridge] Connected to ESP32 at ${host}:${port}`);
+      socket.setTimeout(0); // clear timeout once connected
       broadcast(JSON.stringify({ _status: 'connected', host, port }));
     });
 
@@ -59,24 +59,34 @@ function roverTcpPlugin(): Plugin {
 
       for (const line of lines) {
         const trimmed = line.trim();
-        if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
-          broadcast(trimmed);
+        const s = trimmed.indexOf('{');
+        const e = trimmed.lastIndexOf('}');
+        if (s >= 0 && e > s) {
+          const jsonStr = trimmed.substring(s, e + 1);
+          broadcast(jsonStr);
         }
       }
     });
 
     socket.on('timeout', () => {
-      console.warn(`[RoverBridge] TCP Socket connection timeout (${host}:${port})`);
       lastError = `Connection timeout to ${host}:${port}`;
       isConnected = false;
-      broadcast(JSON.stringify({ _status: 'disconnected', error: lastError }));
-      socket.destroy();
+      try {
+        socket.destroy();
+      } catch {
+        // ignore
+      }
+      broadcast(JSON.stringify({ _status: 'disconnected', error: lastError, host, port }));
     });
 
     socket.on('error', (err) => {
-      console.warn(`[RoverBridge] TCP Socket error (${host}:${port}):`, err.message);
       lastError = err.message;
       isConnected = false;
+      try {
+        socket.destroy();
+      } catch {
+        // ignore
+      }
       broadcast(JSON.stringify({ _status: 'disconnected', error: err.message, host, port }));
     });
 
@@ -150,7 +160,6 @@ function roverTcpPlugin(): Plugin {
               const cmd = String(parsed.command || 'S').toUpperCase();
 
               if (tcpClient && !tcpClient.destroyed && isConnected) {
-                // Send raw command byte with newline to rover
                 tcpClient.write(cmd + '\n');
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ success: true, sent: cmd, host: currentHost }));
@@ -181,16 +190,6 @@ function roverTcpPlugin(): Plugin {
           });
           res.write('\n');
           sseClients.add(res);
-
-          // Immediately inform client of current status
-          res.write(
-            `data: ${JSON.stringify({
-              _status: isConnected ? 'connected' : 'disconnected',
-              host: currentHost,
-              port: currentPort,
-              error: lastError,
-            })}\n\n`
-          );
 
           if (lastPacket) {
             res.write(`data: ${lastPacket}\n\n`);
