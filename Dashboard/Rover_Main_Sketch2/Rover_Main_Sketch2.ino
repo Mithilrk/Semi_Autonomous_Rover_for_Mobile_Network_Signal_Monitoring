@@ -114,8 +114,8 @@ const unsigned long LTE_INTERVAL = 5000;
 const unsigned long JSON_INTERVAL = 5000;
 const unsigned long OLED_INTERVAL = 1000;
 
-// Safety timeout (1500ms gives reliable heartbeat window while ensuring deadman safety)
-const unsigned long COMMAND_TIMEOUT = 1500;
+// Safety timeout (2500ms gives reliable Wi-Fi heartbeat window while ensuring deadman safety)
+const unsigned long COMMAND_TIMEOUT = 2500;
 
 // ============================================================
 //                         MOTOR FUNCTIONS
@@ -260,10 +260,13 @@ void readLaptopCommands() {
 
     char cmd = laptopClient.read();
 
-    // Ignore line endings
-    if (cmd == '\n' || cmd == '\r') {
+    // Ignore line endings and spaces
+    if (cmd == '\n' || cmd == '\r' || cmd == ' ') {
       continue;
     }
+
+    Serial.print("WIFI CMD RECEIVED: ");
+    Serial.println(cmd);
 
     processCommand(cmd);
   }
@@ -417,7 +420,7 @@ void readMPU6050() {
 
 String sendATCommand(
   String command,
-  unsigned long timeout = 2000
+  unsigned long timeout = 1000
 ) {
 
   while (modem.available()) {
@@ -438,6 +441,15 @@ String sendATCommand(
 
       response += c;
     }
+
+    // Fast-exit immediately when modem finishes response (no 6.5-second blocking delay!)
+    if (response.indexOf("OK\r\n") >= 0 ||
+        response.indexOf("ERROR\r\n") >= 0 ||
+        response.indexOf("+CME ERROR") >= 0) {
+      break;
+    }
+
+    delay(2);
   }
 
   return response;
@@ -1161,43 +1173,28 @@ void checkWiFi() {
 
 void checkLaptopClient() {
 
-  // ----------------------------------------------------------
   // If old client disconnected
-  // ----------------------------------------------------------
-
-  if (laptopClient &&
-      !laptopClient.connected()) {
-
-    Serial.println("Laptop disconnected.");
-
+  if (laptopClient && !laptopClient.connected()) {
+    Serial.println("Laptop Wi-Fi client disconnected.");
     laptopClient.stop();
-
-    stopMotors();
   }
 
-  // ----------------------------------------------------------
-  // Check for new client
-  // ----------------------------------------------------------
-
+  // Check for incoming Wi-Fi client connection
   WiFiClient newClient = server.available();
 
   if (newClient) {
-
-    if (!laptopClient ||
-        !laptopClient.connected()) {
-
+    if (!laptopClient || !laptopClient.connected()) {
       laptopClient = newClient;
-
       Serial.println();
       Serial.println("==============================");
-      Serial.println("Laptop connected!");
+      Serial.println("Laptop connected wirelessly via Wi-Fi!");
       Serial.print("Laptop IP: ");
       Serial.println(laptopClient.remoteIP());
       Serial.println("==============================");
-
-      stopMotors();
-
       lastCommandTime = millis();
+    } else {
+      // Re-bind to newest active socket
+      laptopClient = newClient;
     }
   }
 }

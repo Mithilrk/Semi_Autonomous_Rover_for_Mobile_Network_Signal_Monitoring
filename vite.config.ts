@@ -164,11 +164,12 @@ function roverTcpPlugin(): Plugin {
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ success: true, sent: cmd, host: currentHost }));
               } else {
+                connectToRover(currentHost, currentPort);
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 res.end(
                   JSON.stringify({
                     success: false,
-                    warning: `Rover not connected via TCP bridge (${currentHost}:${currentPort})`,
+                    warning: `Connecting TCP bridge to ${currentHost}:${currentPort}... Re-dispatching...`,
                     sent: cmd,
                   })
                 );

@@ -439,6 +439,27 @@ export function App() {
               <Settings className="w-3.5 h-3.5 text-slate-400 ml-1" />
             </button>
 
+            {/* Direct Wi-Fi Connect Button */}
+            {!isTcpConnected ? (
+              <button
+                onClick={() => handleConnectRover(roverIp, roverPort)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-cyan-500/40 bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-200 text-xs font-semibold transition-colors shadow-sm cursor-pointer"
+                title="Connect wirelessly via Wi-Fi AP (192.168.4.1:5000)"
+              >
+                <Wifi className="w-3.5 h-3.5 text-cyan-400" />
+                <span>Connect Wi-Fi</span>
+              </button>
+            ) : (
+              <button
+                onClick={handleDisconnectRover}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-500/40 bg-emerald-600/20 text-emerald-300 text-xs font-semibold transition-colors shadow-sm cursor-pointer hover:bg-emerald-600/30"
+                title="Wi-Fi connected. Click to disconnect."
+              >
+                <Wifi className="w-3.5 h-3.5 text-emerald-400" />
+                <span>Wi-Fi Online</span>
+              </button>
+            )}
+
             {/* Direct USB Serial Quick Button */}
             {typeof navigator !== 'undefined' && 'serial' in navigator && (
               <button
