@@ -22,13 +22,13 @@ A real-time telemetry, signal quality monitoring, and motor control dashboard fo
 
 The firmware tracks both the raw 1-byte command (`'F'`, `'B'`, `'L'`, `'R'`, `'S'`) and the human-readable string `roverStatus`:
 
-| Command Byte | Movement Status String | Motor Pin Outputs | Description |
+| Command Byte | Movement Status String | Motor Pin Outputs (L298N) | Direction Action |
 |:---:|:---|:---|:---|
 | `'S'` | `STOPPED` | `IN1:L, IN2:L, IN3:L, IN4:L` | All motors powered off / idle |
-| `'F'` | `MOVING FWD` | `IN1:H, IN2:L, IN3:H, IN4:L` | Both tracks/wheels driving forward |
-| `'B'` | `MOVING REV` | `IN1:L, IN2:H, IN3:L, IN4:H` | Both tracks/wheels driving backward |
-| `'L'` | `TURNING L` | `IN1:L, IN2:H, IN3:H, IN4:L` | Skid-steer differential turn left |
-| `'R'` | `TURNING R` | `IN1:H, IN2:L, IN3:L, IN4:H` | Skid-steer differential turn right |
+| `'F'` | `MOVING FWD` | `IN1:H, IN2:L, IN3:L, IN4:H` | Left Forward + Right Forward (Drives Straight Forward) |
+| `'B'` | `MOVING REV` | `IN1:L, IN2:H, IN3:H, IN4:L` | Left Reverse + Right Reverse (Drives Straight Backward) |
+| `'L'` | `TURNING L` | `IN1:L, IN2:H, IN3:L, IN4:H` | Left Reverse + Right Forward (Differential Pivot Turn Left) |
+| `'R'` | `TURNING R` | `IN1:H, IN2:L, IN3:H, IN4:L` | Left Forward + Right Reverse (Differential Pivot Turn Right) |
 
 ### Where is Rover Status Displayed?
 1. **Physical OLED Screen (SSD1306)**:
@@ -106,3 +106,19 @@ AP:ROVER_ESP32  [P2/2]
 - **Space** or **Esc**: Emergency Stop (`'S'`)
 
 The dashboard features **Hold-to-Move** with an active 250ms heartbeat, preventing the ESP32 safety timeout (`COMMAND_TIMEOUT = 1500ms`) from halting the rover while holding down keys. Releasing any key immediately halts the rover.
+
+---
+
+## 🔧 MPU6050 Troubleshooting & Auto-Recovery
+
+If the MPU6050 stops reading or returns 0:
+1. **Physical Wiring**:
+   - `VCC` -> ESP32 `3.3V` (or `5V` if your GY-521 board has an on-board 3.3V LDO regulator)
+   - `GND` -> ESP32 `GND`
+   - `SDA` -> ESP32 `GPIO 21`
+   - `SCL` -> ESP32 `GPIO 22`
+   - `AD0` -> Connect `AD0` to `GND` to lock the address to `0x68`. If left floating or connected to `3.3V`, its address shifts to `0x69`.
+2. **Motor Vibration & Power Glitches**:
+   - DC motors draw high inrush current spikes when starting, which can cause a momentary voltage sag that resets the MPU6050 into internal sleep mode (Register `0x6B = 0x40`).
+   - **Firmware Auto-Recovery**: `Rover_Main_Sketch2.ino` now continuously monitors the I2C bus and auto-detects both `0x68` and `0x69`. If communication is lost, it automatically wakes up and re-initializes the MPU6050 every 3 seconds without needing to reboot the ESP32.
+

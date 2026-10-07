@@ -48,6 +48,9 @@ HardwareSerial modem(1);
 // ============================================================
 
 #define MPU6050_ADDR 0x68
+uint8_t activeMPUAddr = 0x68;
+bool mpuAvailable = false;
+unsigned long lastMPUAttempt = 0;
 
 // ============================================================
 //                         OLED
@@ -132,14 +135,16 @@ void stopMotors() {
 
 
 // ------------------------------------------------------------
+// Move Forward: Left wheels forward (HIGH, LOW) + Right wheels forward (LOW, HIGH)
+// ------------------------------------------------------------
 
 void moveForward() {
 
   digitalWrite(IN1, HIGH);
   digitalWrite(IN2, LOW);
 
-  digitalWrite(IN3, HIGH);
-  digitalWrite(IN4, LOW);
+  digitalWrite(IN3, LOW);
+  digitalWrite(IN4, HIGH);
 
   currentCommand = 'F';
   roverStatus = "MOVING FWD";
@@ -147,23 +152,10 @@ void moveForward() {
 
 
 // ------------------------------------------------------------
-
-void moveBackward() {
-
-  digitalWrite(IN1, LOW);
-  digitalWrite(IN2, HIGH);
-
-  digitalWrite(IN3, LOW);
-  digitalWrite(IN4, HIGH);
-
-  currentCommand = 'B';
-  roverStatus = "MOVING REV";
-}
-
-
+// Move Backward: Left wheels reverse (LOW, HIGH) + Right wheels reverse (HIGH, LOW)
 // ------------------------------------------------------------
 
-void turnLeft() {
+void moveBackward() {
 
   digitalWrite(IN1, LOW);
   digitalWrite(IN2, HIGH);
@@ -171,11 +163,30 @@ void turnLeft() {
   digitalWrite(IN3, HIGH);
   digitalWrite(IN4, LOW);
 
+  currentCommand = 'B';
+  roverStatus = "MOVING REV";
+}
+
+
+// ------------------------------------------------------------
+// Turn Left: Left wheels reverse (LOW, HIGH) + Right wheels forward (LOW, HIGH)
+// ------------------------------------------------------------
+
+void turnLeft() {
+
+  digitalWrite(IN1, LOW);
+  digitalWrite(IN2, HIGH);
+
+  digitalWrite(IN3, LOW);
+  digitalWrite(IN4, HIGH);
+
   currentCommand = 'L';
   roverStatus = "TURNING L";
 }
 
 
+// ------------------------------------------------------------
+// Turn Right: Left wheels forward (HIGH, LOW) + Right wheels reverse (HIGH, LOW)
 // ------------------------------------------------------------
 
 void turnRight() {
@@ -183,8 +194,8 @@ void turnRight() {
   digitalWrite(IN1, HIGH);
   digitalWrite(IN2, LOW);
 
-  digitalWrite(IN3, LOW);
-  digitalWrite(IN4, HIGH);
+  digitalWrite(IN3, HIGH);
+  digitalWrite(IN4, LOW);
 
   currentCommand = 'R';
   roverStatus = "TURNING R";
@@ -303,32 +314,45 @@ void motorSafetyCheck() {
 
 void initializeMPU6050() {
 
-  Wire.beginTransmission(MPU6050_ADDR);
+  // Auto-scan both 0x68 and 0x69 addresses
+  Wire.beginTransmission(0x68);
   byte err = Wire.endTransmission();
-
-  if (err != 0) {
-    Serial.println("MPU6050 not detected at 0x68 (Check I2C SDA/SCL wiring or AD0).");
-    return;
+  if (err == 0) {
+    activeMPUAddr = 0x68;
+    mpuAvailable = true;
+  } else {
+    Wire.beginTransmission(0x69);
+    err = Wire.endTransmission();
+    if (err == 0) {
+      activeMPUAddr = 0x69;
+      mpuAvailable = true;
+    } else {
+      mpuAvailable = false;
+      Serial.println("MPU6050 not detected at 0x68 or 0x69 (Check VCC/GND/SDA/SCL wiring).");
+      return;
+    }
   }
 
-  Wire.beginTransmission(MPU6050_ADDR);
+  // Wake up MPU6050 from sleep mode (Register 0x6B = 0x00)
+  Wire.beginTransmission(activeMPUAddr);
   Wire.write(0x6B);
   Wire.write(0x00);
   Wire.endTransmission(true);
 
-  // Accelerometer ±2g
-  Wire.beginTransmission(MPU6050_ADDR);
+  // Accelerometer ±2g (Register 0x1C = 0x00)
+  Wire.beginTransmission(activeMPUAddr);
   Wire.write(0x1C);
   Wire.write(0x00);
   Wire.endTransmission(true);
 
-  // Gyroscope ±250 degrees/sec
-  Wire.beginTransmission(MPU6050_ADDR);
+  // Gyroscope ±250 deg/s (Register 0x1B = 0x00)
+  Wire.beginTransmission(activeMPUAddr);
   Wire.write(0x1B);
   Wire.write(0x00);
   Wire.endTransmission(true);
 
-  Serial.println("MPU6050 initialized successfully.");
+  Serial.print("MPU6050 initialized successfully at 0x");
+  Serial.println(activeMPUAddr, HEX);
 }
 
 
@@ -336,16 +360,27 @@ void initializeMPU6050() {
 
 void readMPU6050() {
 
-  Wire.beginTransmission(MPU6050_ADDR);
+  if (!mpuAvailable) {
+    // Auto-retry sensor detection every 3 seconds if disconnected or glitched
+    if (millis() - lastMPUAttempt > 3000) {
+      lastMPUAttempt = millis();
+      initializeMPU6050();
+    }
+    return;
+  }
+
+  Wire.beginTransmission(activeMPUAddr);
   Wire.write(0x3B);
   byte err = Wire.endTransmission(false);
 
   if (err != 0) {
-    // Sensor not responding - avoid Wire.requestFrom NACK error
+    // Sensor glitched or wire disconnected: mark offline and trigger auto-retry
+    mpuAvailable = false;
+    lastMPUAttempt = millis();
     return;
   }
 
-  Wire.requestFrom((uint8_t)MPU6050_ADDR, (size_t)14, true);
+  Wire.requestFrom((uint8_t)activeMPUAddr, (size_t)14, true);
 
   if (Wire.available() < 14) {
     return;
