@@ -540,6 +540,8 @@ export function App() {
               lon={data?.lon ?? null}
               history={history}
               roverStatus={roverStatus}
+              currentRsrp={data?.rsrp ?? 0}
+              currentCsq={data?.csq ?? -1}
             />
           </div>
           <div className="space-y-6">

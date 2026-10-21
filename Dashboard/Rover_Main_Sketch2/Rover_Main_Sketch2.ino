@@ -1173,28 +1173,25 @@ void checkWiFi() {
 
 void checkLaptopClient() {
 
-  // If old client disconnected
+  // If client disconnected, cleanly stop it
   if (laptopClient && !laptopClient.connected()) {
     Serial.println("Laptop Wi-Fi client disconnected.");
     laptopClient.stop();
   }
 
-  // Check for incoming Wi-Fi client connection
-  WiFiClient newClient = server.available();
+  // Only check for new incoming connection if not already connected
+  if (!laptopClient || !laptopClient.connected()) {
+    WiFiClient newClient = server.available();
 
-  if (newClient) {
-    if (!laptopClient || !laptopClient.connected()) {
+    if (newClient && newClient.connected()) {
       laptopClient = newClient;
       Serial.println();
-      Serial.println("==============================");
-      Serial.println("Laptop connected wirelessly via Wi-Fi!");
+      Serial.println("==========================================");
+      Serial.println("Laptop connected wirelessly via Wi-Fi TCP!");
       Serial.print("Laptop IP: ");
       Serial.println(laptopClient.remoteIP());
-      Serial.println("==============================");
+      Serial.println("==========================================");
       lastCommandTime = millis();
-    } else {
-      // Re-bind to newest active socket
-      laptopClient = newClient;
     }
   }
 }

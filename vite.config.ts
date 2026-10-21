@@ -28,6 +28,11 @@ function roverTcpPlugin(): Plugin {
     currentPort = port;
     lastError = null;
 
+    // If socket is already connected or currently connecting, do not re-create
+    if (tcpClient && !tcpClient.destroyed && (isConnected || (tcpClient as any).connecting)) {
+      return;
+    }
+
     if (tcpClient) {
       try {
         tcpClient.destroy();
@@ -48,6 +53,7 @@ function roverTcpPlugin(): Plugin {
       isConnected = true;
       lastError = null;
       socket.setTimeout(0); // clear timeout once connected
+      console.log(`[RoverBridge] TCP Connected to ESP32 at ${host}:${port}`);
       broadcast(JSON.stringify({ _status: 'connected', host, port }));
     });
 
@@ -91,7 +97,9 @@ function roverTcpPlugin(): Plugin {
     });
 
     socket.on('close', () => {
-      console.log('[RoverBridge] TCP Socket closed');
+      if (isConnected) {
+        console.log('[RoverBridge] TCP Socket closed');
+      }
       tcpClient = null;
       isConnected = false;
       broadcast(JSON.stringify({ _status: 'disconnected', host, port }));
@@ -159,7 +167,7 @@ function roverTcpPlugin(): Plugin {
               const parsed = JSON.parse(body);
               const cmd = String(parsed.command || 'S').toUpperCase();
 
-              if (tcpClient && !tcpClient.destroyed && isConnected) {
+              if (tcpClient && !tcpClient.destroyed && (isConnected || tcpClient.writable)) {
                 tcpClient.write(cmd + '\n');
                 res.writeHead(200, { 'Content-Type': 'application/json' });
                 res.end(JSON.stringify({ success: true, sent: cmd, host: currentHost }));
