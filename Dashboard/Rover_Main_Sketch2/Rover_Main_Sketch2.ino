@@ -24,6 +24,46 @@ WiFiClient laptopClient;
 #define IN4 13
 
 // ============================================================
+//                         BUZZER
+// ============================================================
+
+#define BUZZER_PIN 25
+unsigned long buzzerEndTime = 0;
+bool buzzerActive = false;
+unsigned long lastReverseBeep = 0;
+
+void triggerBuzzer(unsigned long durationMs = 150) {
+  pinMode(BUZZER_PIN, OUTPUT);
+  digitalWrite(BUZZER_PIN, HIGH);
+  buzzerEndTime = millis() + durationMs;
+  buzzerActive = true;
+}
+
+void updateBuzzer() {
+  if (buzzerActive && millis() >= buzzerEndTime) {
+    digitalWrite(BUZZER_PIN, LOW);
+    buzzerActive = false;
+  }
+
+  // Reverse warning beep when driving in reverse ('B')
+  if (currentCommand == 'B') {
+    if (millis() - lastReverseBeep > 500) {
+      lastReverseBeep = millis();
+      triggerBuzzer(75);
+    }
+  }
+}
+
+void setupBuzzer() {
+  pinMode(BUZZER_PIN, OUTPUT);
+  digitalWrite(BUZZER_PIN, LOW);
+
+  // 2 short boot confirmation chirps
+  digitalWrite(BUZZER_PIN, HIGH); delay(80); digitalWrite(BUZZER_PIN, LOW); delay(60);
+  digitalWrite(BUZZER_PIN, HIGH); delay(120); digitalWrite(BUZZER_PIN, LOW);
+}
+
+// ============================================================
 //                         GPS
 // ============================================================
 
@@ -238,6 +278,11 @@ void processCommand(char cmd) {
     case 'S':
       stopMotors();
       lastCommandTime = millis();
+      break;
+
+    case 'H':
+      triggerBuzzer(400);
+      Serial.println("BUZZER: Horn / Vehicle Locator sounded!");
       break;
 
     default:
@@ -859,6 +904,12 @@ void updateLTEData() {
   Serial.print("RSRQ: ");
   Serial.println(rsrq);
 
+  // Cellular Dead-Zone Audible Warning
+  if ((rsrp < -110 && rsrp != 0) || (csq < 5 && csq >= 0)) {
+    Serial.println("ALERT: Cellular Dead Zone detected! Sounding audible warning.");
+    triggerBuzzer(220);
+  }
+
   Serial.println("============================================");
 }
 
@@ -1226,6 +1277,11 @@ void setup() {
   stopMotors();
 
   // ----------------------------------------------------------
+  // Buzzer setup & boot chime
+  // ----------------------------------------------------------
+  setupBuzzer();
+
+  // ----------------------------------------------------------
   // I2C
   // ----------------------------------------------------------
 
@@ -1388,6 +1444,11 @@ void loop() {
   // ----------------------------------------------------------
 
   motorSafetyCheck();
+
+  // ----------------------------------------------------------
+  // Non-blocking buzzer update
+  // ----------------------------------------------------------
+  updateBuzzer();
 
   // ----------------------------------------------------------
   // LTE update

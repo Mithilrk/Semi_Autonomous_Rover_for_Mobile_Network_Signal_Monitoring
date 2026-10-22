@@ -205,6 +205,8 @@ export function App() {
           ? 'TURNING L'
           : command === 'R'
           ? 'TURNING R'
+          : command === 'H'
+          ? 'HORN'
           : 'STOPPED';
       setRoverStatus(directionLabel);
 

@@ -10,6 +10,8 @@ import {
   Activity,
   Hand,
   Repeat,
+  Volume2,
+  Bell,
 } from 'lucide-react';
 
 interface RoverControlsProps {
@@ -135,6 +137,10 @@ export const RoverControls: React.FC<RoverControlsProps> = ({
           e.preventDefault();
           setActiveKey('S');
           triggerCommand('S');
+          break;
+        case 'h':
+          e.preventDefault();
+          triggerCommand('H');
           break;
       }
     },
@@ -370,6 +376,20 @@ export const RoverControls: React.FC<RoverControlsProps> = ({
             </button>
           </div>
         </div>
+
+        {/* Vehicle Locator & Horn Button */}
+        <div className="w-52 mt-3">
+          <button
+            id="rover-btn-horn"
+            type="button"
+            onClick={() => triggerCommand('H')}
+            className="w-full py-2 px-3 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-bold flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer shadow-sm shadow-amber-500/10"
+            title="Sound vehicle horn / locator buzzer on GPIO 25 (Key: H)"
+          >
+            <Volume2 className="w-4 h-4 text-amber-400" />
+            <span>SOUND HORN / LOCATOR [H]</span>
+          </button>
+        </div>
       </div>
 
       {/* Command Feedback and Safety Info */}
@@ -391,8 +411,17 @@ export const RoverControls: React.FC<RoverControlsProps> = ({
           </div>
         )}
 
-        <div className="text-center text-[10px] text-slate-400 flex items-center justify-between pt-1">
-          <span>Keys: W, A, S, D / Arrows</span>
+        {/* Buzzer Safety Features Indicator */}
+        <div className="text-[10px] text-slate-400 bg-slate-950/60 border border-slate-800/80 rounded px-2.5 py-1 flex items-center justify-between">
+          <span className="flex items-center gap-1.5 text-amber-300 font-medium">
+            <Bell className="w-3 h-3 text-amber-400" />
+            <span>Buzzer GPIO 25:</span>
+          </span>
+          <span className="text-slate-400 font-mono">Dead-Zone Alarm &amp; Reverse Beep</span>
+        </div>
+
+        <div className="text-center text-[10px] text-slate-400 flex items-center justify-between pt-0.5">
+          <span>Keys: W, A, S, D, H</span>
           <span>Space: Emergency Halt</span>
         </div>
       </div>

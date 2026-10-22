@@ -36,4 +36,4 @@ export interface HistoryRecord {
 
 export type ConnectionMode = 'simulator' | 'serial' | 'websocket' | 'mock';
 
-export type RoverDirection = 'F' | 'B' | 'L' | 'R' | 'S';
+export type RoverDirection = 'F' | 'B' | 'L' | 'R' | 'S' | 'H';

@@ -15,6 +15,7 @@ A real-time telemetry, signal quality monitoring, and motor control dashboard fo
 | **MPU6050 IMU** | 3-axis Accel (g), 3-axis Gyro (°/s), Temperature (°C) | I2C (`SDA: GPIO 21`, `SCL: GPIO 22`), Address `0x68` |
 | **SSD1306 OLED** | 128×64 Dual-Page auto-cycling status display | I2C (`SDA: GPIO 21`, `SCL: GPIO 22`), Address `0x3C` |
 | **L298N Motor Driver** | Dual DC motors differential drive (`F`, `B`, `L`, `R`, `S`) | `IN1: 27`, `IN2: 14`, `IN3: 26`, `IN4: 13` |
+| **Active Buzzer** | Dead-zone alarm, reverse warning & horn | `GPIO 25` (Signal), `GND` |
 
 ---
 
@@ -104,8 +105,23 @@ AP:ROVER_ESP32  [P2/2]
 - **A** or **←**: Turn Left (`'L'`)
 - **D** or **→**: Turn Right (`'R'`)
 - **Space** or **Esc**: Emergency Stop (`'S'`)
+- **H**: Sound Vehicle Horn / Locator Buzzer (`'H'`)
 
-The dashboard features **Hold-to-Move** with an active 250ms heartbeat, preventing the ESP32 safety timeout (`COMMAND_TIMEOUT = 1500ms`) from halting the rover while holding down keys. Releasing any key immediately halts the rover.
+The dashboard features **Hold-to-Move** with an active 250ms heartbeat, preventing the ESP32 safety timeout (`COMMAND_TIMEOUT = 2500ms`) from halting the rover while holding down keys. Releasing any key immediately halts the rover.
+
+---
+
+## 🔊 Active Buzzer Functional System (GPIO 25)
+
+The hardware buzzer connected to **GPIO 25** provides 3 distinct functions:
+1. **Cellular Dead-Zone Audible Alarm**:
+   When the rover enters a cellular coverage hole or drop zone (**RSRP $< -110\text{ dBm}$** or **CSQ $< 5$**), the buzzer emits a warning beep so the field operator knows without looking at the screen.
+2. **Reverse Safety Warning Beeper**:
+   When driving backward (`'B'`), it sounds periodic non-blocking warning pulses (matching AGV robotics safety standards).
+3. **Remote Vehicle Locator / Horn (`'H'`)**:
+   Press **H** or click the **SOUND HORN** button in the dashboard to locate the rover in outdoor terrain.
+4. **Boot Confirmation Chime**:
+   Sounds 2 quick chirps during `setup()` to confirm successful firmware initialization.
 
 ---
 
