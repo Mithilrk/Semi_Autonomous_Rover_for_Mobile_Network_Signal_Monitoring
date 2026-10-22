@@ -32,6 +32,10 @@ unsigned long buzzerEndTime = 0;
 bool buzzerActive = false;
 unsigned long lastReverseBeep = 0;
 
+// Rover state variables (declared before updateBuzzer)
+char currentCommand = 'S';
+String roverStatus = "STOPPED";
+
 void triggerBuzzer(unsigned long durationMs = 150) {
   pinMode(BUZZER_PIN, OUTPUT);
   digitalWrite(BUZZER_PIN, HIGH);
@@ -135,10 +139,6 @@ float gy = 0;
 float gz = 0;
 
 float temperature = 0;
-
-// Rover
-char currentCommand = 'S';
-String roverStatus = "STOPPED";
 
 // Timing
 unsigned long lastLTEUpdate = 0;
