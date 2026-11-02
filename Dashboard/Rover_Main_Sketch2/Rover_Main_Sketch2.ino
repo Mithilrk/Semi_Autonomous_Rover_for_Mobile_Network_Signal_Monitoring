@@ -157,6 +157,12 @@ const unsigned long OLED_INTERVAL = 1000;
 // Safety timeout (2500ms gives reliable Wi-Fi heartbeat window while ensuring deadman safety)
 const unsigned long COMMAND_TIMEOUT = 2500;
 
+// Forward declarations for modem routines
+String sendATCommand(String command, unsigned long timeout = 1000);
+void getCSQ();
+void getRegistration();
+void getCPSI();
+
 // ============================================================
 //                         MOTOR FUNCTIONS
 // ============================================================
@@ -283,6 +289,39 @@ void processCommand(char cmd) {
     case 'H':
       triggerBuzzer(400);
       Serial.println("BUZZER: Horn / Vehicle Locator sounded!");
+      break;
+
+    // Modem Network Mode Selection (AT+CNMP)
+    case '4':
+      Serial.println("MODEM CMD: Force 4G LTE Only (AT+CNMP=38)");
+      sendATCommand("AT+CNMP=38", 1500);
+      triggerBuzzer(120);
+      getRegistration();
+      getCPSI();
+      break;
+
+    case '3':
+      Serial.println("MODEM CMD: Force 3G WCDMA Only (AT+CNMP=14)");
+      sendATCommand("AT+CNMP=14", 1500);
+      triggerBuzzer(120);
+      getRegistration();
+      getCPSI();
+      break;
+
+    case '2':
+      Serial.println("MODEM CMD: Force 2G GSM Only (AT+CNMP=13)");
+      sendATCommand("AT+CNMP=13", 1500);
+      triggerBuzzer(120);
+      getRegistration();
+      getCPSI();
+      break;
+
+    case 'A':
+      Serial.println("MODEM CMD: Auto Multi-Mode 4G/3G/2G (AT+CNMP=2)");
+      sendATCommand("AT+CNMP=2", 1500);
+      triggerBuzzer(120);
+      getRegistration();
+      getCPSI();
       break;
 
     default:

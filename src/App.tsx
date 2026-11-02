@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { TelemetryData, HistoryRecord, RoverDirection } from './types';
+import { TelemetryData, HistoryRecord, RoverDirection, NetworkFilter, NetworkRAT } from './types';
 import { NetworkStatus } from './components/NetworkStatus';
 import { GpsStatus } from './components/GpsStatus';
 import { ImuStatus } from './components/ImuStatus';
@@ -7,8 +7,10 @@ import { SignalCharts } from './components/SignalCharts';
 import { RoverMap } from './components/RoverMap';
 import { OledEmulator } from './components/OledEmulator';
 import { RoverControls } from './components/RoverControls';
+import { NetworkComparison } from './components/NetworkComparison';
 import { RawDataModal } from './components/RawDataModal';
 import { ConnectionModal } from './components/ConnectionModal';
+import { normalizeRat } from './utils/offlineMap';
 import {
   Wifi,
   Download,
@@ -49,6 +51,7 @@ export function App() {
   const [data, setData] = useState<TelemetryData>(defaultTelemetry);
   const [hasReceivedPackets, setHasReceivedPackets] = useState<boolean>(false);
   const [history, setHistory] = useState<HistoryRecord[]>([]);
+  const [selectedRatFilter, setSelectedRatFilter] = useState<NetworkFilter>('ALL');
   const [currentCommand, setCurrentCommand] = useState<RoverDirection>('S');
   const [roverStatus, setRoverStatus] = useState<string>('STOPPED');
   const [isTcpConnected, setIsTcpConnected] = useState<boolean>(false);
@@ -74,10 +77,11 @@ export function App() {
 
   const isConnected = isSerialConnected || isTcpConnected || hasReceivedPackets;
 
-  // Add data point to history (keep last 100 points matching Streamlit app.py)
+  // Add data point to history with normalized RAT classification
   const appendHistory = useCallback((telemetry: TelemetryData) => {
     const now = new Date();
     const timeStr = now.toTimeString().split(' ')[0];
+    const rat = normalizeRat(telemetry.network);
 
     const record: HistoryRecord = {
       time: timeStr,
@@ -87,13 +91,61 @@ export function App() {
       csq: telemetry.csq,
       lat: telemetry.lat,
       lon: telemetry.lon,
+      network: telemetry.network,
+      rat: rat,
+      band: telemetry.band,
+      cellId: telemetry.cell_id,
     };
 
     setHistory((prev) => {
       const updated = [...prev, record];
-      return updated.length > 100 ? updated.slice(-100) : updated;
+      return updated.length > 150 ? updated.slice(-150) : updated;
     });
   }, []);
+
+  // Handler for demo walk-test survey simulation at CMRIT Campus
+  const handleInjectSimulatedPoint = useCallback(
+    (simPoint: any) => {
+      const now = new Date();
+      const timeStr = now.toTimeString().split(' ')[0];
+
+      const simTelemetry: TelemetryData = {
+        ...data,
+        lat: simPoint.lat,
+        lon: simPoint.lon,
+        sat: 8,
+        rsrp: simPoint.rsrp,
+        rsrq: simPoint.rsrq,
+        csq: simPoint.csq,
+        network: simPoint.network,
+        band: simPoint.band,
+        rover: 'SIMULATING',
+      };
+
+      setData(simTelemetry);
+
+      const record: HistoryRecord = {
+        time: timeStr,
+        timestamp: now.getTime(),
+        rsrp: simPoint.rsrp,
+        rsrq: simPoint.rsrq,
+        csq: simPoint.csq,
+        lat: simPoint.lat,
+        lon: simPoint.lon,
+        network: simPoint.network,
+        rat: simPoint.rat,
+        band: simPoint.band,
+      };
+
+      setHistory((prev) => {
+        const updated = [...prev, record];
+        return updated.length > 150 ? updated.slice(-150) : updated;
+      });
+
+      setLastCommandFeedback(`[${timeStr}] RF Drive-Test Survey: ${simPoint.note} (${simPoint.rat})`);
+    },
+    [data]
+  );
 
   // Connect to ESP32 rover TCP socket
   const handleConnectRover = useCallback(
@@ -192,10 +244,12 @@ export function App() {
     };
   }, [appendHistory]);
 
-  // Send rover motor command
+  // Send rover motor command or modem RAT lock command
   const handleSendCommand = useCallback(
     async (command: RoverDirection) => {
       setCurrentCommand(command);
+
+      const isRatCommand = command === '4' || command === '3' || command === '2' || command === 'A';
       const directionLabel =
         command === 'F'
           ? 'MOVING FWD'
@@ -207,15 +261,24 @@ export function App() {
           ? 'TURNING R'
           : command === 'H'
           ? 'HORN'
+          : command === '4'
+          ? 'LOCK 4G LTE'
+          : command === '3'
+          ? 'LOCK 3G WCDMA'
+          : command === '2'
+          ? 'LOCK 2G GSM'
+          : command === 'A'
+          ? 'AUTO MULTI-RAT'
           : 'STOPPED';
-      setRoverStatus(directionLabel);
 
-      // Instantly reflect command and rover status in data
-      setData((prev) => ({
-        ...prev,
-        command,
-        rover: directionLabel,
-      }));
+      if (!isRatCommand) {
+        setRoverStatus(directionLabel);
+        setData((prev) => ({
+          ...prev,
+          command,
+          rover: directionLabel,
+        }));
+      }
 
       const timeStr = new Date().toTimeString().split(' ')[0];
 
@@ -352,15 +415,19 @@ export function App() {
     }
   };
 
-  // Export history to CSV
+  // Export history to CSV with cellular RAT metadata
   const exportCsv = () => {
     if (history.length === 0) return;
-    const headers = ['time', 'rsrp', 'rsrq', 'csq', 'lat', 'lon'];
+    const headers = ['time', 'rsrp_dbm', 'rsrq_db', 'csq', 'rat', 'network', 'band', 'cell_id', 'latitude', 'longitude'];
     const rows = history.map((h) => [
       h.time,
       h.rsrp,
       h.rsrq,
       h.csq,
+      h.rat ?? normalizeRat(h.network),
+      `"${h.network || ''}"`,
+      `"${h.band || ''}"`,
+      `"${h.cellId || ''}"`,
       h.lat ?? '',
       h.lon ?? '',
     ]);
@@ -544,6 +611,9 @@ export function App() {
               roverStatus={roverStatus}
               currentRsrp={data?.rsrp ?? 0}
               currentCsq={data?.csq ?? -1}
+              networkFilter={selectedRatFilter}
+              onFilterChange={setSelectedRatFilter}
+              onInjectSimulatedPoint={handleInjectSimulatedPoint}
             />
           </div>
           <div className="space-y-6">
@@ -557,11 +627,20 @@ export function App() {
           </div>
         </div>
 
+        {/* Multi-Network RAT Comparative Analysis & Hardware Modem Lock */}
+        <NetworkComparison
+          history={history}
+          selectedRatFilter={selectedRatFilter}
+          onSelectRatFilter={setSelectedRatFilter}
+          onSendModemRatLock={handleSendCommand}
+          currentNetwork={data.network}
+        />
+
         {/* IMU Sensors: 3-Axis Accelerometer, Gyroscope & Temperature */}
         <ImuStatus data={data} />
 
-        {/* Signal Quality Trends: RSRP, RSRQ & CSQ charts */}
-        <SignalCharts history={history} />
+        {/* Signal Quality Trends: RSRP, RSRQ & CSQ charts filtered by RAT */}
+        <SignalCharts history={history} networkFilter={selectedRatFilter} />
       </main>
 
       {/* Footer */}

@@ -1,5 +1,5 @@
 import React from 'react';
-import { HistoryRecord } from '../types';
+import { HistoryRecord, NetworkFilter } from '../types';
 import {
   ResponsiveContainer,
   LineChart,
@@ -10,12 +10,32 @@ import {
   CartesianGrid,
 } from 'recharts';
 import { Activity, BarChart2 } from 'lucide-react';
+import { normalizeRat } from '../utils/offlineMap';
 
 interface SignalChartsProps {
   history: HistoryRecord[];
+  networkFilter?: NetworkFilter;
 }
 
-export const SignalCharts: React.FC<SignalChartsProps> = ({ history }) => {
+export const SignalCharts: React.FC<SignalChartsProps> = ({ history, networkFilter = 'ALL' }) => {
+  // Filter history records if a specific RAT is selected
+  const displayHistory = React.useMemo(() => {
+    if (networkFilter === 'ALL') return history;
+    return history.filter((h) => {
+      const rat = h.rat || normalizeRat(h.network);
+      return rat === networkFilter;
+    });
+  }, [history, networkFilter]);
+
+  const lineColor =
+    networkFilter === '4G'
+      ? '#10b981'
+      : networkFilter === '3G'
+      ? '#f59e0b'
+      : networkFilter === '2G'
+      ? '#f97316'
+      : '#10b981';
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
       {/* RSRP History */}
@@ -23,21 +43,30 @@ export const SignalCharts: React.FC<SignalChartsProps> = ({ history }) => {
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
             <Activity className="w-4 h-4 text-emerald-400" />
-            <h3 className="text-sm font-semibold text-slate-100">Signal Strength History (RSRP)</h3>
+            <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+              <span>Signal Strength History (RSRP)</span>
+              {networkFilter !== 'ALL' && (
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                  {networkFilter} Only
+                </span>
+              )}
+            </h3>
           </div>
           <span className="text-xs text-slate-400 font-mono">
-            {history.length > 0 ? `${history[history.length - 1].rsrp} dBm` : '--'}
+            {displayHistory.length > 0 ? `${displayHistory[displayHistory.length - 1].rsrp} dBm` : '--'}
           </span>
         </div>
 
         <div className="h-56 w-full mt-2">
-          {history.length === 0 ? (
+          {displayHistory.length === 0 ? (
             <div className="h-full flex items-center justify-center text-xs text-slate-500">
-              Waiting for telemetry samples...
+              {networkFilter !== 'ALL'
+                ? `No survey samples collected under ${networkFilter} yet`
+                : 'Waiting for telemetry samples...'}
             </div>
           ) : (
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={history} margin={{ top: 5, right: 10, left: -20, bottom: 0 }}>
+              <LineChart data={displayHistory} margin={{ top: 5, right: 10, left: -20, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                 <XAxis dataKey="time" stroke="#64748b" tick={{ fontSize: 10 }} />
                 <YAxis
@@ -54,14 +83,17 @@ export const SignalCharts: React.FC<SignalChartsProps> = ({ history }) => {
                     fontSize: '12px',
                     color: '#f8fafc',
                   }}
-                  formatter={(val: number) => [`${val} dBm`, 'RSRP']}
+                  formatter={(val: number, name: string, item: any) => [
+                    `${val} dBm (${item.payload.rat || normalizeRat(item.payload.network)})`,
+                    'RSRP',
+                  ]}
                 />
                 <Line
                   type="monotone"
                   dataKey="rsrp"
-                  stroke="#10b981"
+                  stroke={lineColor}
                   strokeWidth={2}
-                  dot={{ r: 2, fill: '#10b981' }}
+                  dot={{ r: 2, fill: lineColor }}
                   activeDot={{ r: 4 }}
                   isAnimationActive={false}
                 />
@@ -76,21 +108,30 @@ export const SignalCharts: React.FC<SignalChartsProps> = ({ history }) => {
         <div className="flex items-center justify-between mb-3">
           <div className="flex items-center gap-2">
             <BarChart2 className="w-4 h-4 text-blue-400" />
-            <h3 className="text-sm font-semibold text-slate-100">Signal Quality History (RSRQ)</h3>
+            <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
+              <span>Signal Quality History (RSRQ)</span>
+              {networkFilter !== 'ALL' && (
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300 border border-slate-700">
+                  {networkFilter} Only
+                </span>
+              )}
+            </h3>
           </div>
           <span className="text-xs text-slate-400 font-mono">
-            {history.length > 0 ? `${history[history.length - 1].rsrq} dB` : '--'}
+            {displayHistory.length > 0 ? `${displayHistory[displayHistory.length - 1].rsrq} dB` : '--'}
           </span>
         </div>
 
         <div className="h-56 w-full mt-2">
-          {history.length === 0 ? (
+          {displayHistory.length === 0 ? (
             <div className="h-full flex items-center justify-center text-xs text-slate-500">
-              Waiting for telemetry samples...
+              {networkFilter !== 'ALL'
+                ? `No survey samples collected under ${networkFilter} yet`
+                : 'Waiting for telemetry samples...'}
             </div>
           ) : (
             <ResponsiveContainer width="100%" height="100%">
-              <LineChart data={history} margin={{ top: 5, right: 10, left: -20, bottom: 0 }}>
+              <LineChart data={displayHistory} margin={{ top: 5, right: 10, left: -20, bottom: 0 }}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                 <XAxis dataKey="time" stroke="#64748b" tick={{ fontSize: 10 }} />
                 <YAxis
@@ -107,7 +148,10 @@ export const SignalCharts: React.FC<SignalChartsProps> = ({ history }) => {
                     fontSize: '12px',
                     color: '#f8fafc',
                   }}
-                  formatter={(val: number) => [`${val} dB`, 'RSRQ']}
+                  formatter={(val: number, name: string, item: any) => [
+                    `${val} dB (${item.payload.rat || normalizeRat(item.payload.network)})`,
+                    'RSRQ',
+                  ]}
                 />
                 <Line
                   type="monotone"

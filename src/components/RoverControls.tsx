@@ -255,8 +255,8 @@ export const RoverControls: React.FC<RoverControlsProps> = ({
       </div>
 
       {/* D-Pad Controls */}
-      <div className="flex flex-col items-center justify-center my-1 select-none">
-        <div className="grid grid-cols-3 gap-2.5 w-52">
+      <div className="flex flex-col items-center justify-center my-1 select-none touch-none">
+        <div className="grid grid-cols-3 gap-2.5 w-52 select-none touch-none">
           {/* Top Row: Forward */}
           <div className="col-start-2">
             <button
@@ -272,7 +272,7 @@ export const RoverControls: React.FC<RoverControlsProps> = ({
                 releaseCommand('F');
               }}
               onPointerLeave={() => releaseCommand('F')}
-              className={`w-full h-14 rounded-xl flex flex-col items-center justify-center font-bold text-xs transition-all shadow-md active:scale-95 cursor-pointer ${
+              className={`w-full h-14 rounded-xl flex flex-col items-center justify-center font-bold text-xs transition-all shadow-md active:scale-95 cursor-pointer touch-none select-none ${
                 currentCommand === 'F' || activeKey === 'F'
                   ? 'bg-indigo-600 text-white ring-2 ring-indigo-400 shadow-indigo-500/30'
                   : 'bg-slate-800 hover:bg-slate-750 text-slate-200 border border-slate-700'
@@ -298,7 +298,7 @@ export const RoverControls: React.FC<RoverControlsProps> = ({
                 releaseCommand('L');
               }}
               onPointerLeave={() => releaseCommand('L')}
-              className={`w-full h-14 rounded-xl flex flex-col items-center justify-center font-bold text-xs transition-all shadow-md active:scale-95 cursor-pointer ${
+              className={`w-full h-14 rounded-xl flex flex-col items-center justify-center font-bold text-xs transition-all shadow-md active:scale-95 cursor-pointer touch-none select-none ${
                 currentCommand === 'L' || activeKey === 'L'
                   ? 'bg-indigo-600 text-white ring-2 ring-indigo-400 shadow-indigo-500/30'
                   : 'bg-slate-800 hover:bg-slate-750 text-slate-200 border border-slate-700'
@@ -314,7 +314,7 @@ export const RoverControls: React.FC<RoverControlsProps> = ({
               id="rover-btn-stop"
               type="button"
               onClick={() => triggerCommand('S')}
-              className={`w-full h-14 rounded-xl flex flex-col items-center justify-center font-bold text-xs transition-all shadow-md active:scale-95 cursor-pointer ${
+              className={`w-full h-14 rounded-xl flex flex-col items-center justify-center font-bold text-xs transition-all shadow-md active:scale-95 cursor-pointer touch-none select-none ${
                 currentCommand === 'S'
                   ? 'bg-rose-600 text-white ring-2 ring-rose-400 shadow-rose-500/30'
                   : 'bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 border border-rose-800/60'
@@ -339,7 +339,7 @@ export const RoverControls: React.FC<RoverControlsProps> = ({
                 releaseCommand('R');
               }}
               onPointerLeave={() => releaseCommand('R')}
-              className={`w-full h-14 rounded-xl flex flex-col items-center justify-center font-bold text-xs transition-all shadow-md active:scale-95 cursor-pointer ${
+              className={`w-full h-14 rounded-xl flex flex-col items-center justify-center font-bold text-xs transition-all shadow-md active:scale-95 cursor-pointer touch-none select-none ${
                 currentCommand === 'R' || activeKey === 'R'
                   ? 'bg-indigo-600 text-white ring-2 ring-indigo-400 shadow-indigo-500/30'
                   : 'bg-slate-800 hover:bg-slate-750 text-slate-200 border border-slate-700'
@@ -365,7 +365,7 @@ export const RoverControls: React.FC<RoverControlsProps> = ({
                 releaseCommand('B');
               }}
               onPointerLeave={() => releaseCommand('B')}
-              className={`w-full h-14 rounded-xl flex flex-col items-center justify-center font-bold text-xs transition-all shadow-md active:scale-95 cursor-pointer ${
+              className={`w-full h-14 rounded-xl flex flex-col items-center justify-center font-bold text-xs transition-all shadow-md active:scale-95 cursor-pointer touch-none select-none ${
                 currentCommand === 'B' || activeKey === 'B'
                   ? 'bg-indigo-600 text-white ring-2 ring-indigo-400 shadow-indigo-500/30'
                   : 'bg-slate-800 hover:bg-slate-750 text-slate-200 border border-slate-700'

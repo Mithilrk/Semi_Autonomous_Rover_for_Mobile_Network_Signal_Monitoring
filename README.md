@@ -138,3 +138,119 @@ If the MPU6050 stops reading or returns 0:
    - DC motors draw high inrush current spikes when starting, which can cause a momentary voltage sag that resets the MPU6050 into internal sleep mode (Register `0x6B = 0x40`).
    - **Firmware Auto-Recovery**: `Rover_Main_Sketch2.ino` now continuously monitors the I2C bus and auto-detects both `0x68` and `0x69`. If communication is lost, it automatically wakes up and re-initializes the MPU6050 every 3 seconds without needing to reboot the ESP32.
 
+---
+
+## 🗺️ Universal Offline Field Mapping (Zero Internet Required)
+
+### Why standard web maps fail during rover Wi-Fi tests
+When your laptop or phone connects to the Rover's Wi-Fi Access Point (`ROVER_ESP32`), there is **no internet connection** (the ESP32 is a standalone local AP without a cellular gateway). Traditional web maps (Leaflet/OpenStreetMap) request raster tiles from external internet servers (`tile.openstreetmap.org`), which fail immediately without internet, rendering an empty black/gray void.
+
+### Our Multi-Layer Offline Solution:
+1. **📐 Tactical Offline Field Grid (100% Offline)**:
+   - Client-side canvas engine generates high-contrast tactical coordinate tiles with meter gridlines directly from browser memory without any network requests.
+   - Dynamic concentric distance range rings (10m, 25m, 50m) centered on the rover's live GPS coordinates.
+   - Automatically centers and pans as soon as the NEO-6M GPS acquires a satellite fix.
+2. **💾 Pre-cache Local Tiles (IndexedDB / CacheStorage)**:
+   - While connected to home Wi-Fi or mobile data, click **"Cache Map Area"** in the map toolbar.
+   - It pre-fetches and saves zoom 16–18 OpenStreetMap tiles around your survey location into browser cache.
+   - When offline on the rover AP, the custom tile engine serves tiles directly from browser storage!
+3. **🚀 Simulate Survey Run (Indoor Viva & Reviewer Demo Mode)**:
+   - When demonstrating inside a classroom, seminar hall, or desk where concrete roofs block outdoor GPS satellites (`sat = 0`), click **"Simulate Survey Run"**.
+   - It generates a realistic drive-test survey trajectory, demonstrating live thermal aura diffusion, dead-zone buzzer alarms, and 4G/3G/2G handoffs on screen!
+
+---
+
+## ⚡ Motor Driver Upgrade Guide: DRV8833 vs TB6612FNG
+
+Replacing the legacy L298N driver with a modern MOSFET driver solves the under-voltage and floor stalling issue:
+- **The Problem with L298N:** Uses old bipolar transistors that drop **1.4V to 2.0V as internal heat**. A 7.4V 2S battery collapses to under 5.4V (and 2.3V under motor load), causing the yellow gearmotors to stall on the floor.
+- **The Fix with DRV8833 / TB6612FNG:** Both use modern **MOSFET H-bridges with low $R_{DS(on)}$ (less than $0.2\text{ }\Omega$)**. Voltage drop is virtually **0.1V**, delivering the full 7.4V battery voltage directly to the motors with massive torque!
+
+### Option 1: DRV8833 (Recommended — Easiest Drop-in Replacement)
+- **Voltage:** 2.7V to 10.8V (ideal for 2S Li-ion 7.4V).
+- **Current:** 1.2A continuous per bridge (2.0A peak).
+- **Firmware compatibility:** 100% drop-in identical truth table to L298N! No firmware code changes needed.
+- **Wiring to ESP32:**
+  - `VM` -> 2S Battery (+) (7.4V nom.)
+  - `GND` -> Battery (-) and ESP32 GND (Common Ground)
+  - `EEP` / `SLEEP` -> Connect to ESP32 `3.3V` (Must be HIGH to wake the chip)
+  - `IN1` -> ESP32 `GPIO 27`
+  - `IN2` -> ESP32 `GPIO 14`
+  - `IN3` -> ESP32 `GPIO 26`
+  - `IN4` -> ESP32 `GPIO 13`
+  - `OUT1`, `OUT2` -> Left Motors
+  - `OUT3`, `OUT4` -> Right Motors
+
+### Option 2: TB6612FNG (Excellent Performance & Speed Control)
+- **Voltage:** `VM` 4.5V to 13.5V, `VCC` 2.7V to 5.5V.
+- **Current:** 1.2A continuous (3.2A peak).
+- **Wiring to ESP32:**
+  - `VM` -> 2S Battery (+) (7.4V nom.)
+  - `VCC` -> ESP32 `3.3V` (Logic power)
+  - `GND` -> Battery (-) and ESP32 GND
+  - `STBY` -> Connect to ESP32 `3.3V` (Enables driver operation; if 0V, motors won't move!)
+  - `PWMA` -> Connect to ESP32 `3.3V` (100% speed) or PWM pin
+  - `PWMB` -> Connect to ESP32 `3.3V` (100% speed) or PWM pin
+  - `AIN1` -> ESP32 `GPIO 27`
+  - `AIN2` -> ESP32 `GPIO 14`
+  - `BIN1` -> ESP32 `GPIO 26`
+  - `BIN2` -> ESP32 `GPIO 13`
+  - `AO1`, `AO2` -> Left Motors
+  - `BO1`, `BO2` -> Right Motors
+
+---
+
+## 📱 How to Run & Drive the Rover from a Smartphone
+
+**Yes, the dashboard is 100% mobile-ready!** The UI automatically adapts to phone screens with a dedicated touch-friendly D-Pad, touch event listeners (`onPointerDown`/`onPointerUp`), `touch-none` gesture prevention, and full telemetry inspection.
+
+### Step-by-Step Instructions:
+
+#### Scenario A: Direct Outdoor / Field Testing (No External Wi-Fi Router)
+1. **Power up the rover:** The ESP32 starts Access Point `ROVER_ESP32` (Password: `rover123`).
+2. **Laptop as Web Host:**
+   - Connect your laptop to `ROVER_ESP32`. The ESP32 assigns your laptop an IP like `192.168.4.2`.
+   - Run the dashboard dev server on your laptop: `npm run dev`.
+3. **Connect Your Phone:**
+   - On your phone (Android or iPhone), go to **Wi-Fi Settings** and connect to **`ROVER_ESP32`** (`rover123`).
+   - ⚠️ **Important:** Android or iOS will display a prompt: *"ROVER_ESP32 has no internet. Stay connected?"* -> **Tap YES / Keep Connection** (if you ignore this, the phone will automatically disconnect!).
+4. **Open Dashboard on Phone:**
+   - Open Chrome or Safari on your phone.
+   - Navigate to `http://<laptop-ip>:3000` (e.g. `http://192.168.4.2:3000`).
+   - Drive the rover using the large on-screen touchscreen buttons with real-time haptic/visual feedback!
+
+#### Scenario B: Mobile Hotspot Mode
+1. Turn on **Personal Hotspot** on your phone (e.g. SSID: `RoverHotspot`, Password: `password123`).
+2. Connect your laptop to your phone hotspot.
+3. Open `http://<laptop-ip>:3000` in the phone browser.
+
+#### Scenario C: Cloud Link (Over Cellular Data)
+1. Open the hosted cloud URL directly on your phone:
+   `https://ais-pre-4nevl67oobsvgc7gci7zvl-393008204095.asia-southeast1.run.app`
+2. All touch controls, charts, offline tactical grid, and telemetry views work smoothly right in your mobile browser.
+
+---
+
+## 📊 Reviewer Multi-Network RAT Analysis (4G LTE vs 3G vs 2G)
+
+Designed to fulfill project viva and telecommunication engineering evaluation criteria:
+
+### 1. Technology Filtering
+- Switch between **[All Networks]**, **[4G LTE]**, **[3G WCDMA]**, and **[2G GSM]** in both the map and signal history charts.
+- The heatmap instantly re-filters to display only points surveyed under that specific cellular technology.
+
+### 2. Side-by-Side Comparative Telecommunications Table
+- **Sample Count**: Number of drive-test samples recorded per RAT.
+- **Average RSRP / RSSI**: Evaluates mean received carrier power across the survey site.
+- **Dead Zones Detected**: Points where signal dropped below $-105\text{ dBm}$ (triggering the buzzer).
+- **Coverage Reliability**: Percentage of surveyed area with usable coverage.
+- **Penetration Analysis**: Explains why 4G signals attenuate sharply through heavy concrete walls while 2G 900 MHz maintains penetration.
+
+### 3. Hardware Modem RAT Lock (AT+CNMP Control)
+Send commands to force the SIMCOM A7670C into specific network modes:
+- **Auto Multi-Mode**: Sends `'A'` (`AT+CNMP=2`)
+- **Force 4G LTE**: Sends `'4'` (`AT+CNMP=38`)
+- **Force 3G WCDMA**: Sends `'3'` (`AT+CNMP=14`)
+- **Force 2G GSM**: Sends `'2'` (`AT+CNMP=13`)
+- The modem executes the AT command, buzzer sounds a confirmation chirp, and telemetry updates with the new carrier registration!
+

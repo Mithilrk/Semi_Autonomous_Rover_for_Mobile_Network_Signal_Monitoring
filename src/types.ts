@@ -1,3 +1,6 @@
+export type NetworkRAT = '4G' | '3G' | '2G' | 'UNKNOWN';
+export type NetworkFilter = 'ALL' | '4G' | '3G' | '2G';
+
 export interface TelemetryData {
   lat: number | null;
   lon: number | null;
@@ -32,8 +35,16 @@ export interface HistoryRecord {
   lat: number | null;
   lon: number | null;
   speed?: number;
+  network?: string;
+  rat?: NetworkRAT;
+  band?: string;
+  cellId?: string;
 }
 
 export type ConnectionMode = 'simulator' | 'serial' | 'websocket' | 'mock';
 
-export type RoverDirection = 'F' | 'B' | 'L' | 'R' | 'S' | 'H';
+// Movement & modem control commands:
+// Movement: F (Forward), B (Reverse), L (Left), R (Right), S (Stop), H (Horn/Locator)
+// Modem RAT Lock: 4 (Force 4G LTE), 3 (Force 3G WCDMA), 2 (Force 2G GSM), A (Auto Multi-Mode)
+export type RoverDirection = 'F' | 'B' | 'L' | 'R' | 'S' | 'H' | '4' | '3' | '2' | 'A';
+
