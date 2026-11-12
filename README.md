@@ -16,20 +16,21 @@ A real-time telemetry, signal quality monitoring, and motor control dashboard fo
 | **SSD1306 OLED** | 128×64 Dual-Page auto-cycling status display | I2C (`SDA: GPIO 21`, `SCL: GPIO 22`), Address `0x3C` |
 | **L298N Motor Driver** | Dual DC motors differential drive (`F`, `B`, `L`, `R`, `S`) | `IN1: 27`, `IN2: 14`, `IN3: 26`, `IN4: 13` |
 | **Active Buzzer** | Dead-zone alarm, reverse warning & horn | `GPIO 25` (Signal), `GND` |
+| **Chassis** | 3-Wheel differential drive (2 Rear DC gearmotors + 1 Front dummy / swivel caster wheel) | Eliminates turning scrub friction; significantly lowers current draw on L298N |
 
 ---
 
-## 🚗 Rover Movement Statuses
+## 🚗 Rover Movement Statuses (Differential Drive with Caster)
 
 The firmware tracks both the raw 1-byte command (`'F'`, `'B'`, `'L'`, `'R'`, `'S'`) and the human-readable string `roverStatus`:
 
-| Command Byte | Movement Status String | Motor Pin Outputs (L298N) | Direction Action |
+| Command Byte | Movement Status String | Motor Pin Outputs | Direction Action |
 |:---:|:---|:---|:---|
-| `'S'` | `STOPPED` | `IN1:L, IN2:L, IN3:L, IN4:L` | All motors powered off / idle |
-| `'F'` | `MOVING FWD` | `IN1:H, IN2:L, IN3:L, IN4:H` | Left Forward + Right Forward (Drives Straight Forward) |
-| `'B'` | `MOVING REV` | `IN1:L, IN2:H, IN3:H, IN4:L` | Left Reverse + Right Reverse (Drives Straight Backward) |
-| `'L'` | `TURNING L` | `IN1:L, IN2:H, IN3:L, IN4:H` | Left Reverse + Right Forward (Differential Pivot Turn Left) |
-| `'R'` | `TURNING R` | `IN1:H, IN2:L, IN3:H, IN4:L` | Left Forward + Right Reverse (Differential Pivot Turn Right) |
+| `'S'` | `STOPPED` | `IN1:L, IN2:L, IN3:L, IN4:L` | Both motors idle / brake |
+| `'F'` | `MOVING FWD` | `IN1:H, IN2:L, IN3:L, IN4:H` | Left Fwd + Right Fwd (Drives straight; caster follows) |
+| `'B'` | `MOVING REV` | `IN1:L, IN2:H, IN3:H, IN4:L` | Left Rev + Right Rev (Drives reverse; buzzer beeps) |
+| `'L'` | `TURNING L` | `IN1:L, IN2:H, IN3:L, IN4:H` | Left Rev + Right Fwd (Zero-radius pivot spin Left) |
+| `'R'` | `TURNING R` | `IN1:H, IN2:L, IN3:H, IN4:L` | Left Fwd + Right Rev (Zero-radius pivot spin Right) |
 
 ### Where is Rover Status Displayed?
 1. **Physical OLED Screen (SSD1306)**:
@@ -231,26 +232,23 @@ Replacing the legacy L298N driver with a modern MOSFET driver solves the under-v
 
 ---
 
-## 📊 Reviewer Multi-Network RAT Analysis (4G LTE vs 3G vs 2G)
+## 📊 Reviewer LTE Band & Cellular Propagation Analysis (B3, B5, B40 & 2G)
 
 Designed to fulfill project viva and telecommunication engineering evaluation criteria:
 
-### 1. Technology Filtering
-- Switch between **[All Networks]**, **[4G LTE]**, **[3G WCDMA]**, and **[2G GSM]** in both the map and signal history charts.
-- The heatmap instantly re-filters to display only points surveyed under that specific cellular technology.
+### 1. Cellular Frequency Band Filtering
+- Filter survey samples by **[All]**, **[4G LTE]**, **[Band 3 - 1800MHz]**, **[Band 5 - 850MHz]**, **[Band 40 - 2300MHz]**, and **[2G GSM - 900MHz]**.
+- The heatmap and charts dynamically update to show signal distribution under each specific carrier frequency.
 
-### 2. Side-by-Side Comparative Telecommunications Table
-- **Sample Count**: Number of drive-test samples recorded per RAT.
-- **Average RSRP / RSSI**: Evaluates mean received carrier power across the survey site.
-- **Dead Zones Detected**: Points where signal dropped below $-105\text{ dBm}$ (triggering the buzzer).
-- **Coverage Reliability**: Percentage of surveyed area with usable coverage.
-- **Penetration Analysis**: Explains why 4G signals attenuate sharply through heavy concrete walls while 2G 900 MHz maintains penetration.
+### 2. Side-by-Side Frequency Propagation Table
+- **Band 3 (1800 MHz FDD):** Primary urban LTE backbone for Jio, Airtel, and Vi. Balanced capacity and range.
+- **Band 5 (850 MHz FDD):** Sub-1GHz low-frequency carrier with the highest wall penetration into basements and labs.
+- **Band 40 (2300 MHz TDD):** High-speed carrier that suffers the highest attenuation through concrete (the main source of indoor dead zones).
+- **2G GSM (900 MHz):** Legacy voice fallback supported by Airtel and Vi (Jio is pure 4G and does not support 2G).
 
-### 3. Hardware Modem RAT Lock (AT+CNMP Control)
-Send commands to force the SIMCOM A7670C into specific network modes:
-- **Auto Multi-Mode**: Sends `'A'` (`AT+CNMP=2`)
-- **Force 4G LTE**: Sends `'4'` (`AT+CNMP=38`)
-- **Force 3G WCDMA**: Sends `'3'` (`AT+CNMP=14`)
-- **Force 2G GSM**: Sends `'2'` (`AT+CNMP=13`)
-- The modem executes the AT command, buzzer sounds a confirmation chirp, and telemetry updates with the new carrier registration!
+### 3. Hardware Modem Mode Control (AT+CNMP)
+- **Auto (4G + 2G)**: Sends `'A'` (`AT+CNMP=2`)
+- **Force 4G LTE Only**: Sends `'4'` (`AT+CNMP=38`) — *Recommended for Jio 4G*
+- **Force 2G GSM Fallback**: Sends `'2'` (`AT+CNMP=13`) — *For Airtel / Vi testing*
+- The modem executes the AT command, buzzer sounds a confirmation chirp, and telemetry updates live.
 

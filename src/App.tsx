@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { TelemetryData, HistoryRecord, RoverDirection, NetworkFilter, NetworkRAT } from './types';
+import { TelemetryData, HistoryRecord, RoverDirection, NetworkFilter } from './types';
 import { NetworkStatus } from './components/NetworkStatus';
 import { GpsStatus } from './components/GpsStatus';
 import { ImuStatus } from './components/ImuStatus';
@@ -8,7 +8,6 @@ import { RoverMap } from './components/RoverMap';
 import { OledEmulator } from './components/OledEmulator';
 import { RoverControls } from './components/RoverControls';
 import { NetworkComparison } from './components/NetworkComparison';
-import { RawDataModal } from './components/RawDataModal';
 import { ConnectionModal } from './components/ConnectionModal';
 import { normalizeRat } from './utils/offlineMap';
 import {
@@ -17,8 +16,6 @@ import {
   Trash2,
   Settings,
   Usb,
-  CheckCircle2,
-  RefreshCw,
   AlertCircle,
 } from 'lucide-react';
 
@@ -47,10 +44,28 @@ const defaultTelemetry: TelemetryData = {
   command: 'S',
 };
 
+const STORAGE_KEY = 'rover_survey_history_v2';
+const MAX_HISTORY_SAMPLES = 2000;
+
+function loadStoredHistory(): HistoryRecord[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        return parsed.slice(-MAX_HISTORY_SAMPLES);
+      }
+    }
+  } catch (err) {
+    console.warn('Failed to load stored survey history:', err);
+  }
+  return [];
+}
+
 export function App() {
   const [data, setData] = useState<TelemetryData>(defaultTelemetry);
   const [hasReceivedPackets, setHasReceivedPackets] = useState<boolean>(false);
-  const [history, setHistory] = useState<HistoryRecord[]>([]);
+  const [history, setHistory] = useState<HistoryRecord[]>(loadStoredHistory);
   const [selectedRatFilter, setSelectedRatFilter] = useState<NetworkFilter>('ALL');
   const [currentCommand, setCurrentCommand] = useState<RoverDirection>('S');
   const [roverStatus, setRoverStatus] = useState<string>('STOPPED');
@@ -62,8 +77,20 @@ export function App() {
   const [lastError, setLastError] = useState<string | undefined>(undefined);
   const [lastCommandFeedback, setLastCommandFeedback] = useState<string | undefined>(undefined);
   const [isConnModalOpen, setIsConnModalOpen] = useState<boolean>(false);
-  const [isRawModalOpen, setIsRawModalOpen] = useState<boolean>(false);
   const [serialNotice, setSerialNotice] = useState<string | null>(null);
+
+  // Sync history to localStorage across reloads
+  useEffect(() => {
+    try {
+      if (history.length > 0) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(history));
+      } else {
+        localStorage.removeItem(STORAGE_KEY);
+      }
+    } catch (err) {
+      console.warn('Failed to persist history to localStorage:', err);
+    }
+  }, [history]);
 
   // Default IP and port
   const defaultIp = (import.meta as any).env?.VITE_ROVER_DEFAULT_IP || '192.168.4.1';
@@ -77,10 +104,11 @@ export function App() {
 
   const isConnected = isSerialConnected || isTcpConnected || hasReceivedPackets;
 
-  // Add data point to history with normalized RAT classification
+  // Add data point to history with single standard timestamp (YYYY-MM-DD HH:mm:ss) up to 2000 samples
   const appendHistory = useCallback((telemetry: TelemetryData) => {
     const now = new Date();
-    const timeStr = now.toTimeString().split(' ')[0];
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const timeStr = `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
     const rat = normalizeRat(telemetry.network);
 
     const record: HistoryRecord = {
@@ -99,53 +127,9 @@ export function App() {
 
     setHistory((prev) => {
       const updated = [...prev, record];
-      return updated.length > 150 ? updated.slice(-150) : updated;
+      return updated.length > MAX_HISTORY_SAMPLES ? updated.slice(-MAX_HISTORY_SAMPLES) : updated;
     });
   }, []);
-
-  // Handler for demo walk-test survey simulation at CMRIT Campus
-  const handleInjectSimulatedPoint = useCallback(
-    (simPoint: any) => {
-      const now = new Date();
-      const timeStr = now.toTimeString().split(' ')[0];
-
-      const simTelemetry: TelemetryData = {
-        ...data,
-        lat: simPoint.lat,
-        lon: simPoint.lon,
-        sat: 8,
-        rsrp: simPoint.rsrp,
-        rsrq: simPoint.rsrq,
-        csq: simPoint.csq,
-        network: simPoint.network,
-        band: simPoint.band,
-        rover: 'SIMULATING',
-      };
-
-      setData(simTelemetry);
-
-      const record: HistoryRecord = {
-        time: timeStr,
-        timestamp: now.getTime(),
-        rsrp: simPoint.rsrp,
-        rsrq: simPoint.rsrq,
-        csq: simPoint.csq,
-        lat: simPoint.lat,
-        lon: simPoint.lon,
-        network: simPoint.network,
-        rat: simPoint.rat,
-        band: simPoint.band,
-      };
-
-      setHistory((prev) => {
-        const updated = [...prev, record];
-        return updated.length > 150 ? updated.slice(-150) : updated;
-      });
-
-      setLastCommandFeedback(`[${timeStr}] RF Drive-Test Survey: ${simPoint.note} (${simPoint.rat})`);
-    },
-    [data]
-  );
 
   // Connect to ESP32 rover TCP socket
   const handleConnectRover = useCallback(
@@ -210,7 +194,6 @@ export function App() {
               setLastError(undefined);
             } else if (parsed._status === 'disconnected') {
               setIsTcpConnected(false);
-              // Only mark disconnected if serial is also not connected
               if (!serialPortRef.current) {
                 setConnectionStatus('disconnected');
               }
@@ -249,7 +232,7 @@ export function App() {
     async (command: RoverDirection) => {
       setCurrentCommand(command);
 
-      const isRatCommand = command === '4' || command === '3' || command === '2' || command === 'A';
+      const isRatCommand = command === '4' || command === '2' || command === 'A';
       const directionLabel =
         command === 'F'
           ? 'MOVING FWD'
@@ -263,12 +246,10 @@ export function App() {
           ? 'HORN'
           : command === '4'
           ? 'LOCK 4G LTE'
-          : command === '3'
-          ? 'LOCK 3G WCDMA'
           : command === '2'
           ? 'LOCK 2G GSM'
           : command === 'A'
-          ? 'AUTO MULTI-RAT'
+          ? 'AUTO 4G/2G'
           : 'STOPPED';
 
       if (!isRatCommand) {
@@ -280,76 +261,76 @@ export function App() {
         }));
       }
 
-      const timeStr = new Date().toTimeString().split(' ')[0];
-
-      // 1. Send via USB WebSerial if active
-      if (serialPortRef.current && serialPortRef.current.writable) {
+      // If connected via WebSerial
+      if (serialPortRef.current && isSerialConnected) {
         try {
           const writer = serialPortRef.current.writable.getWriter();
           const encoder = new TextEncoder();
           await writer.write(encoder.encode(command + '\n'));
           writer.releaseLock();
-          setLastCommandFeedback(`[${timeStr}] Sent '${command}' via USB Serial`);
+          setLastCommandFeedback(`[WebSerial] Sent: ${command} (${directionLabel})`);
+          return;
         } catch (err: any) {
-          console.error('Serial write failed:', err);
-          setLastCommandFeedback(`[${timeStr}] USB Serial error: ${err.message}`);
+          console.error('Failed to write command to WebSerial:', err);
         }
       }
 
-      // 2. Dispatch via TCP bridge to ESP32
+      // Otherwise send over TCP API bridge
       try {
         const resp = await fetch('/api/rover/command', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ command }),
         });
-        const resData = await resp.json();
-        if (resData.success) {
-          setLastCommandFeedback(
-            `[${timeStr}] Dispatched '${command}' (${directionLabel}) to ${roverIp}:${roverPort}`
-          );
-        } else if (resData.warning) {
-          setLastCommandFeedback(`[${timeStr}] TCP Warning: ${resData.warning}`);
+        const resJson = await resp.json();
+        if (resJson.success) {
+          setLastCommandFeedback(`[TCP Bridge] Sent: ${command} (${directionLabel})`);
+        } else {
+          setLastCommandFeedback(`Failed: ${resJson.error || 'Server error'}`);
         }
-      } catch (err: any) {
-        setLastCommandFeedback(`[${timeStr}] TCP Command failed: ${err.message}`);
+      } catch {
+        // ignore
       }
     },
-    [roverIp, roverPort]
+    [isSerialConnected]
   );
 
-  // Direct WebSerial connection for physical USB CP210x connection
+  // WebSerial Handler
   const handleConnectSerial = async () => {
-    setSerialNotice(null);
-
     if (isSerialConnected && serialPortRef.current) {
       try {
         if (serialReaderRef.current) {
           await serialReaderRef.current.cancel();
+          serialReaderRef.current = null;
         }
         await serialPortRef.current.close();
         serialPortRef.current = null;
         setIsSerialConnected(false);
-      } catch (err) {
-        console.error('Error disconnecting serial:', err);
+        if (!isTcpConnected) {
+          setConnectionStatus('disconnected');
+        }
+        setLastCommandFeedback('Disconnected from USB Serial.');
+      } catch (err: any) {
+        setLastError(err.message || 'Failed to disconnect USB Serial');
       }
       return;
     }
 
     if (!('serial' in navigator)) {
-      alert('WebSerial is not supported in this browser. Please open in Google Chrome, Edge, or Opera.');
+      alert('WebSerial is not supported in this browser. Please use Google Chrome or Microsoft Edge.');
       return;
     }
 
     try {
+      setConnectionStatus('connecting');
+      setSerialNotice(null);
+
       const port = await (navigator as any).serial.requestPort();
       await port.open({ baudRate: 115200 });
       serialPortRef.current = port;
       setIsSerialConnected(true);
-      setHasReceivedPackets(true);
       setConnectionStatus('connected');
-      setLastError(undefined);
-      setSerialNotice('Connected via USB Serial (115200 baud). Live telemetry active!');
+      setLastCommandFeedback('Connected to ESP32 via USB Serial (115200 baud)');
 
       // Read serial loop
       const textDecoder = new TextDecoderStream();
@@ -371,34 +352,34 @@ export function App() {
 
               for (const line of lines) {
                 const trimmed = line.trim();
-                const s = trimmed.indexOf('{');
-                const e = trimmed.lastIndexOf('}');
-                if (s >= 0 && e > s) {
+                if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
                   try {
-                    const jsonStr = trimmed.substring(s, e + 1);
-                    const parsed: TelemetryData = JSON.parse(jsonStr);
-                    if ('rover' in parsed || 'csq' in parsed || 'ax' in parsed || 'lat' in parsed) {
-                      setData(parsed);
-                      appendHistory(parsed);
-                      setHasReceivedPackets(true);
-                      if (parsed.command) setCurrentCommand(parsed.command as RoverDirection);
-                      if (parsed.rover) setRoverStatus(parsed.rover);
+                    const parsed = JSON.parse(trimmed);
+                    setHasReceivedPackets(true);
+                    setData(parsed as TelemetryData);
+                    appendHistory(parsed as TelemetryData);
+                    if (parsed.command) {
+                      setCurrentCommand(parsed.command as RoverDirection);
+                    }
+                    if (parsed.rover) {
+                      setRoverStatus(parsed.rover);
                     }
                   } catch {
-                    // ignore malformed line
+                    // ignore JSON parse error
                   }
                 }
               }
             }
           }
-        } catch (readErr) {
-          console.error('Serial read error:', readErr);
+        } catch {
+          // ignore stream error
         } finally {
-          reader.releaseLock();
+          setIsSerialConnected(false);
+          serialPortRef.current = null;
         }
       })();
     } catch (err: any) {
-      console.error('Serial connection failed:', err);
+      setIsSerialConnected(false);
       let errorMsg = err.message || 'Serial connection failed.';
       if (
         errorMsg.includes('Failed to open') ||
@@ -407,7 +388,7 @@ export function App() {
         errorMsg.includes('busy')
       ) {
         errorMsg =
-          'COM Port is Busy! Please CLOSE the Arduino IDE Serial Monitor so Chrome can open the USB serial port.';
+          'COM Port is Busy! Please close the Arduino IDE Serial Monitor so Chrome can open the USB serial port.';
       }
       setLastError(errorMsg);
       setSerialNotice(errorMsg);
@@ -415,12 +396,12 @@ export function App() {
     }
   };
 
-  // Export history to CSV with cellular RAT metadata
+  // Export history to CSV with single, unified standard timestamp
   const exportCsv = () => {
     if (history.length === 0) return;
-    const headers = ['time', 'rsrp_dbm', 'rsrq_db', 'csq', 'rat', 'network', 'band', 'cell_id', 'latitude', 'longitude'];
+    const headers = ['timestamp', 'rsrp_dbm', 'rsrq_db', 'csq', 'rat', 'network', 'band', 'cell_id', 'latitude', 'longitude'];
     const rows = history.map((h) => [
-      h.time,
+      `"${h.time}"`,
       h.rsrp,
       h.rsrq,
       h.csq,
@@ -441,7 +422,7 @@ export function App() {
     link.setAttribute('href', encodedUri);
     link.setAttribute(
       'download',
-      `rover_telemetry_${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '_')}.csv`
+      `rover_telemetry_${new Date().toISOString().slice(0, 10)}.csv`
     );
     document.body.appendChild(link);
     link.click();
@@ -450,6 +431,11 @@ export function App() {
 
   const clearHistory = () => {
     setHistory([]);
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+    } catch {
+      // ignore
+    }
   };
 
   const handleUpdateConfig = (ip: string, port: number) => {
@@ -469,16 +455,11 @@ export function App() {
               🚙
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-lg font-bold text-white tracking-tight">
-                  Mobile Network Rover
-                </h1>
-                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                  Sketch 2
-                </span>
-              </div>
+              <h1 className="text-lg font-bold text-white tracking-tight">
+                Mobile Network Monitoring Rover
+              </h1>
               <p className="text-xs text-slate-400">
-                ESP32 &bull; A7670C LTE &bull; TinyGPS &bull; MPU6050 &bull; SSD1306
+                Real-Time Cellular Signal &amp; Environmental Telemetry
               </p>
             </div>
           </div>
@@ -493,7 +474,7 @@ export function App() {
             >
               <span
                 className={`w-2 h-2 rounded-full ${
-                  isConnected ? 'bg-emerald-400 animate-pulse' : 'bg-rose-400'
+                  isConnected ? 'bg-emerald-400' : 'bg-rose-400'
                 }`}
               ></span>
               <span className="font-medium">
@@ -591,19 +572,19 @@ export function App() {
 
       {/* Main Dashboard Workspace */}
       <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
-        {/* Top Grid: LTE Network Status & GPS Status */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2">
+        {/* Row 1: Cellular Network Radio Status (2 cols) & GPS Navigation (1 col) */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
+          <div className="lg:col-span-2 flex flex-col">
             <NetworkStatus data={data} />
           </div>
-          <div>
+          <div className="lg:col-span-1 flex flex-col">
             <GpsStatus data={data} />
           </div>
         </div>
 
-        {/* Middle Grid: Live GPS Map (2 cols) & Controls + OLED Display (1 col) */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2">
+        {/* Row 2: Live Heatmap Field Map (2 cols) & Directional Rover Controls (1 col) */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
+          <div className="lg:col-span-2 flex flex-col">
             <RoverMap
               lat={data?.lat ?? null}
               lon={data?.lon ?? null}
@@ -613,47 +594,47 @@ export function App() {
               currentCsq={data?.csq ?? -1}
               networkFilter={selectedRatFilter}
               onFilterChange={setSelectedRatFilter}
-              onInjectSimulatedPoint={handleInjectSimulatedPoint}
             />
           </div>
-          <div className="space-y-6">
+          <div className="lg:col-span-1 flex flex-col">
             <RoverControls
               currentCommand={currentCommand}
               roverStatus={roverStatus}
               onSendCommand={handleSendCommand}
               lastCommandFeedback={lastCommandFeedback}
             />
-            <OledEmulator data={data} />
           </div>
         </div>
 
-        {/* Multi-Network RAT Comparative Analysis & Hardware Modem Lock */}
+        {/* Row 3: Multi-Network RAT Comparative Matrix & Hardware Lock (Full Width) */}
         <NetworkComparison
           history={history}
           selectedRatFilter={selectedRatFilter}
           onSelectRatFilter={setSelectedRatFilter}
           onSendModemRatLock={handleSendCommand}
           currentNetwork={data.network}
+          currentCellId={data.cell_id}
         />
 
-        {/* IMU Sensors: 3-Axis Accelerometer, Gyroscope & Temperature */}
-        <ImuStatus data={data} />
+        {/* Row 4: MPU6050 IMU Telemetry (2 cols) & SSD1306 Hardware OLED Mirror (1 col) */}
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
+          <div className="lg:col-span-2 flex flex-col">
+            <ImuStatus data={data} />
+          </div>
+          <div className="lg:col-span-1 flex flex-col">
+            <OledEmulator data={data} />
+          </div>
+        </div>
 
-        {/* Signal Quality Trends: RSRP, RSRQ & CSQ charts filtered by RAT */}
+        {/* Row 5: RF Signal Quality Trends: RSRP & CSQ Charts (Full Width) */}
         <SignalCharts history={history} networkFilter={selectedRatFilter} />
       </main>
 
       {/* Footer */}
       <footer className="bg-slate-900 border-t border-slate-800 py-4 px-4 text-center text-xs text-slate-500">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
-          <span>ESP32 Mobile Network Monitoring Rover &bull; Firmware: Rover_Main_Sketch2.ino</span>
+          <span>Mobile Network Monitoring Rover</span>
           <div className="flex items-center gap-4">
-            <button
-              onClick={() => setIsRawModalOpen(true)}
-              className="text-slate-400 hover:text-indigo-300 transition-colors underline cursor-pointer"
-            >
-              Raw Telemetry JSON
-            </button>
             <button
               onClick={() => setIsConnModalOpen(true)}
               className="text-slate-400 hover:text-indigo-300 transition-colors underline cursor-pointer"
@@ -663,17 +644,6 @@ export function App() {
           </div>
         </div>
       </footer>
-
-      {/* Raw Data & Packet Inspector Modal */}
-      <RawDataModal
-        isOpen={isRawModalOpen}
-        onClose={() => setIsRawModalOpen(false)}
-        data={data}
-        onInjectData={(customData) => {
-          setData(customData);
-          appendHistory(customData);
-        }}
-      />
 
       {/* Connection & IP Settings Modal */}
       <ConnectionModal

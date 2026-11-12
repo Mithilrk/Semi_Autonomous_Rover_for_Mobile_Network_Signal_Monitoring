@@ -162,6 +162,7 @@ String sendATCommand(String command, unsigned long timeout = 1000);
 void getCSQ();
 void getRegistration();
 void getCPSI();
+void getCOPS();
 
 // ============================================================
 //                         MOTOR FUNCTIONS
@@ -300,14 +301,6 @@ void processCommand(char cmd) {
       getCPSI();
       break;
 
-    case '3':
-      Serial.println("MODEM CMD: Force 3G WCDMA Only (AT+CNMP=14)");
-      sendATCommand("AT+CNMP=14", 1500);
-      triggerBuzzer(120);
-      getRegistration();
-      getCPSI();
-      break;
-
     case '2':
       Serial.println("MODEM CMD: Force 2G GSM Only (AT+CNMP=13)");
       sendATCommand("AT+CNMP=13", 1500);
@@ -317,7 +310,7 @@ void processCommand(char cmd) {
       break;
 
     case 'A':
-      Serial.println("MODEM CMD: Auto Multi-Mode 4G/3G/2G (AT+CNMP=2)");
+      Serial.println("MODEM CMD: Auto 4G LTE & 2G GSM (AT+CNMP=2)");
       sendATCommand("AT+CNMP=2", 1500);
       triggerBuzzer(120);
       getRegistration();
@@ -504,7 +497,7 @@ void readMPU6050() {
 
 String sendATCommand(
   String command,
-  unsigned long timeout = 1000
+  unsigned long timeout
 ) {
 
   while (modem.available()) {
@@ -640,6 +633,39 @@ void getRegistration() {
             break;
         }
       }
+    }
+  }
+}
+
+
+// ============================================================
+//                         COPS (OPERATOR / SIM)
+// ============================================================
+
+void getCOPS() {
+  String response = sendATCommand("AT+COPS?", 1500);
+  int quote1 = response.indexOf('"');
+  if (quote1 >= 0) {
+    int quote2 = response.indexOf('"', quote1 + 1);
+    if (quote2 > quote1) {
+      String op = response.substring(quote1 + 1, quote2);
+      op.trim();
+      if (op.length() > 0) {
+        networkType = op;
+      }
+    }
+  }
+
+  // Fallback: Resolve known Indian carriers from MCC-MNC if generic
+  if (networkType == "--" || networkType == "LTE") {
+    if (mccmnc.startsWith("405-8") || mccmnc.startsWith("4058") || mccmnc.startsWith("405-86") || mccmnc.startsWith("405-85")) {
+      networkType = "JIO 4G";
+    } else if (mccmnc == "404-45" || mccmnc == "404-10" || mccmnc == "404-31" || mccmnc == "404-92") {
+      networkType = "Airtel";
+    } else if (mccmnc == "404-20" || mccmnc == "404-11" || mccmnc == "404-46") {
+      networkType = "Vi India";
+    } else if (mccmnc == "404-34" || mccmnc == "404-51") {
+      networkType = "BSNL";
     }
   }
 }
@@ -923,6 +949,8 @@ void updateLTEData() {
   getRegistration();
 
   getCPSI();
+
+  getCOPS();
 
   getCESQ();
 

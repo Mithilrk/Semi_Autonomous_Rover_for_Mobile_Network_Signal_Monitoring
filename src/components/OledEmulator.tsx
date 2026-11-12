@@ -39,11 +39,11 @@ export const OledEmulator: React.FC<OledEmulatorProps> = ({ data }) => {
   const rsrq = data?.rsrq !== undefined ? data.rsrq : 0;
 
   return (
-    <div id="oled-emulator-card" className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-lg flex flex-col justify-between">
-      <div className="flex items-center justify-between mb-3 border-b border-slate-800/80 pb-3">
+    <div id="oled-emulator-card" className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-lg h-full flex flex-col justify-between">
+      <div className="min-h-[44px] flex items-center justify-between mb-4 border-b border-slate-800/80 pb-3">
         <div className="flex items-center gap-2">
           <Monitor className="w-5 h-5 text-cyan-400" />
-          <h2 className="text-base font-semibold text-slate-100">ESP32 OLED (SSD1306)</h2>
+          <h2 className="text-base font-semibold text-slate-100">ESP32 OLED Display</h2>
         </div>
         <div className="flex items-center gap-2">
           <button
@@ -60,7 +60,7 @@ export const OledEmulator: React.FC<OledEmulatorProps> = ({ data }) => {
       {/* OLED Screen Bezel & Monochrome Screen */}
       <div className="p-3 bg-zinc-950 rounded-lg border-2 border-zinc-800 shadow-inner flex flex-col items-center">
         <div className="text-[10px] uppercase font-mono tracking-widest text-zinc-600 mb-1">
-          128×64 SSD1306 Dual-Page I2C OLED
+          128×64 Dual-Page Display
         </div>
         <div
           className="w-full max-w-[280px] h-[145px] bg-[#020b12] border border-cyan-900/40 rounded p-2.5 font-mono text-[11px] leading-tight text-cyan-300 select-none shadow-[inset_0_0_12px_rgba(6,182,212,0.15)] flex flex-col justify-between"
@@ -120,7 +120,7 @@ export const OledEmulator: React.FC<OledEmulatorProps> = ({ data }) => {
       </div>
 
       <div className="mt-3 flex items-center justify-between text-xs text-slate-400">
-        <span>Display Mode: Dual-Page I2C</span>
+        <span>Hardware Display Mirror</span>
         <label className="flex items-center gap-1.5 cursor-pointer text-[11px]">
           <input
             type="checkbox"

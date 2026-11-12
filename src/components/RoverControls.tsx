@@ -183,19 +183,16 @@ export const RoverControls: React.FC<RoverControlsProps> = ({
   return (
     <div
       id="rover-controls-card"
-      className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-lg flex flex-col justify-between"
+      className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-lg h-full flex flex-col justify-between"
     >
       {/* Header */}
-      <div className="flex items-center justify-between mb-3 border-b border-slate-800/80 pb-3">
+      <div className="min-h-[44px] flex items-center justify-between mb-3 border-b border-slate-800/80 pb-3">
         <div className="flex items-center gap-2">
           <Gamepad2 className="w-5 h-5 text-indigo-400" />
           <div>
             <h2 className="text-base font-semibold text-slate-100">
-              Rover Motor Control (L298N)
+              Rover Controls
             </h2>
-            <p className="text-[11px] text-slate-400">
-              Dual DC H-Bridge via GPIO 27, 14, 26, 13
-            </p>
           </div>
         </div>
 
@@ -255,7 +252,7 @@ export const RoverControls: React.FC<RoverControlsProps> = ({
       </div>
 
       {/* D-Pad Controls */}
-      <div className="flex flex-col items-center justify-center my-1 select-none touch-none">
+      <div className="flex-1 flex flex-col items-center justify-center py-2 select-none touch-none">
         <div className="grid grid-cols-3 gap-2.5 w-52 select-none touch-none">
           {/* Top Row: Forward */}
           <div className="col-start-2">
@@ -387,12 +384,12 @@ export const RoverControls: React.FC<RoverControlsProps> = ({
             title="Sound vehicle horn / locator buzzer on GPIO 25 (Key: H)"
           >
             <Volume2 className="w-4 h-4 text-amber-400" />
-            <span>SOUND HORN / LOCATOR [H]</span>
+            <span>SOUND HORN / LOCATOR</span>
           </button>
         </div>
       </div>
 
-      {/* Command Feedback and Safety Info */}
+      {/* Command Feedback */}
       <div className="mt-3 pt-2.5 border-t border-slate-800/80 space-y-1.5">
         <div className="flex items-center justify-between text-[11px] text-slate-400">
           <span className="flex items-center gap-1.5">
@@ -402,7 +399,7 @@ export const RoverControls: React.FC<RoverControlsProps> = ({
               '{currentCommand}'
             </span>
           </span>
-          <span className="text-slate-400">Heartbeat: 250ms pulse</span>
+          <span className="text-slate-500 text-[10px]">Space: Emergency Halt</span>
         </div>
 
         {lastCommandFeedback && (
@@ -410,20 +407,6 @@ export const RoverControls: React.FC<RoverControlsProps> = ({
             {lastCommandFeedback}
           </div>
         )}
-
-        {/* Buzzer Safety Features Indicator */}
-        <div className="text-[10px] text-slate-400 bg-slate-950/60 border border-slate-800/80 rounded px-2.5 py-1 flex items-center justify-between">
-          <span className="flex items-center gap-1.5 text-amber-300 font-medium">
-            <Bell className="w-3 h-3 text-amber-400" />
-            <span>Buzzer GPIO 25:</span>
-          </span>
-          <span className="text-slate-400 font-mono">Dead-Zone Alarm &amp; Reverse Beep</span>
-        </div>
-
-        <div className="text-center text-[10px] text-slate-400 flex items-center justify-between pt-0.5">
-          <span>Keys: W, A, S, D, H</span>
-          <span>Space: Emergency Halt</span>
-        </div>
       </div>
     </div>
   );

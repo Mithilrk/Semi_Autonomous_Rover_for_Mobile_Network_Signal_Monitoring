@@ -66,10 +66,10 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
             <CheckCircle2 className="w-4 h-4 text-indigo-400 mt-0.5 shrink-0" />
             <div className="space-y-1">
               <p className="font-semibold text-indigo-200">
-                Active Firmware: <span className="font-mono text-white">Rover_Main_Sketch2.ino</span>
+                Rover Wi-Fi Access Point &amp; Socket Link
               </p>
               <p className="text-[11px] text-indigo-300/80 leading-relaxed">
-                The ESP32 connects to Wi-Fi station/hotspot and starts a TCP server on port 5000. Check the ESP32 Serial Monitor (115200 baud) for the line: <code className="text-white font-mono bg-slate-900 px-1 py-0.5 rounded">Connect dashboard to: [IP]:5000</code>.
+                Connect your laptop or phone to the rover's Wi-Fi hotspot: <code className="text-white font-mono bg-slate-900 px-1 py-0.5 rounded">ROVER_ESP32</code> (Password: <code className="text-white font-mono bg-slate-900 px-1 py-0.5 rounded">rover123</code>). The rover serves telemetry on <code className="text-white font-mono bg-slate-900 px-1 py-0.5 rounded">192.168.4.1:5000</code>.
               </p>
             </div>
           </div>
@@ -84,13 +84,13 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
             <div className="grid grid-cols-3 gap-3">
               <div className="col-span-2">
                 <label className="block text-[11px] text-slate-400 mb-1">
-                  ESP32 IP Address (from Serial Monitor)
+                  Rover IP Address
                 </label>
                 <input
                   type="text"
                   value={ip}
                   onChange={(e) => setIp(e.target.value)}
-                  placeholder="e.g. 192.168.43.120"
+                  placeholder="192.168.4.1"
                   className="w-full bg-slate-950 border border-slate-700 rounded px-2.5 py-1.5 text-xs text-white font-mono focus:outline-none focus:border-indigo-500"
                 />
               </div>
@@ -175,27 +175,30 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
             )}
           </div>
 
-          {/* Connection Steps for Rover_Main_Sketch2 */}
+          {/* Connection Steps */}
           <div className="border-t border-slate-800 pt-4">
             <div className="flex items-center gap-1.5 font-semibold text-slate-200 mb-2">
               <HelpCircle className="w-4 h-4 text-indigo-400" />
-              <span>Step-by-Step for Rover_Main_Sketch2:</span>
+              <span>Step-by-Step Connection Guide:</span>
             </div>
             <ol className="list-decimal list-inside space-y-1.5 text-slate-400 text-[11px] pl-1 leading-relaxed">
               <li>
-                In <code className="text-indigo-300">Rover_Main_Sketch2.ino</code>, check lines 11-12 for <code className="text-white font-mono">WIFI_SSID</code> and <code className="text-white font-mono">WIFI_PASSWORD</code> (e.g. your phone hotspot).
+                Power on the rover. The ESP32 broadcasts its standalone Wi-Fi hotspot: <strong className="text-white">ROVER_ESP32</strong> (Password: <strong className="text-white font-mono">rover123</strong>).
               </li>
               <li>
-                Open Arduino IDE Serial Monitor at <strong className="text-white">115200 baud</strong>.
+                On your laptop or phone, open Wi-Fi settings and join <strong className="text-white">ROVER_ESP32</strong>.
               </li>
               <li>
-                Note the printed IP: <code className="text-indigo-300">ESP32 IP address: X.X.X.X</code>.
+                <strong>Important:</strong> If your phone or computer prompts <em>"No internet access"</em>, choose <strong className="text-emerald-400">Keep Wi-Fi Connection</strong> / <strong className="text-emerald-400">Stay Connected</strong>.
               </li>
               <li>
-                Type that IP above and click <strong className="text-white">Connect to Rover</strong>.
+                Confirm the IP above is set to <strong className="text-white font-mono">192.168.4.1</strong> and port <strong className="text-white font-mono">5000</strong>.
               </li>
               <li>
-                Use WASD or Arrow keys to drive!
+                Click <strong className="text-white">Connect to Rover</strong>. The dashboard will connect to the live TCP socket.
+              </li>
+              <li>
+                <em>Alternative:</em> Connect a USB cable directly from the ESP32 to your laptop Chrome/Edge browser and click <strong className="text-white">Select USB Serial / COM Port</strong> at 115200 baud.
               </li>
             </ol>
           </div>

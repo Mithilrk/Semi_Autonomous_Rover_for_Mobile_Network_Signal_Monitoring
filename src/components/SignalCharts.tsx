@@ -10,7 +10,7 @@ import {
   CartesianGrid,
 } from 'recharts';
 import { Activity, BarChart2 } from 'lucide-react';
-import { normalizeRat } from '../utils/offlineMap';
+import { normalizeRat, normalizeBand } from '../utils/offlineMap';
 
 interface SignalChartsProps {
   history: HistoryRecord[];
@@ -18,29 +18,35 @@ interface SignalChartsProps {
 }
 
 export const SignalCharts: React.FC<SignalChartsProps> = ({ history, networkFilter = 'ALL' }) => {
-  // Filter history records if a specific RAT is selected
+  // Filter history records if a specific RAT or LTE Band is selected
   const displayHistory = React.useMemo(() => {
     if (networkFilter === 'ALL') return history;
-    return history.filter((h) => {
-      const rat = h.rat || normalizeRat(h.network);
-      return rat === networkFilter;
-    });
+    if (networkFilter === '4G') {
+      return history.filter((h) => (h.rat || normalizeRat(h.network)) === '4G');
+    }
+    if (networkFilter === '2G') {
+      return history.filter((h) => (h.rat || normalizeRat(h.network)) === '2G');
+    }
+    // LTE Band filtering (B3, B5, B40)
+    return history.filter((h) => normalizeBand(h.band) === networkFilter);
   }, [history, networkFilter]);
 
   const lineColor =
-    networkFilter === '4G'
-      ? '#10b981'
-      : networkFilter === '3G'
+    networkFilter === 'B3'
+      ? '#3b82f6'
+      : networkFilter === 'B5'
+      ? '#14b8a6'
+      : networkFilter === 'B40'
       ? '#f59e0b'
       : networkFilter === '2G'
       ? '#f97316'
       : '#10b981';
 
   return (
-    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-stretch">
       {/* RSRP History */}
-      <div id="rsrp-history-card" className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-lg flex flex-col">
-        <div className="flex items-center justify-between mb-3">
+      <div id="rsrp-history-card" className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-lg h-full flex flex-col justify-between">
+        <div className="min-h-[44px] flex items-center justify-between mb-3 border-b border-slate-800/80 pb-3">
           <div className="flex items-center gap-2">
             <Activity className="w-4 h-4 text-emerald-400" />
             <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
@@ -104,8 +110,8 @@ export const SignalCharts: React.FC<SignalChartsProps> = ({ history, networkFilt
       </div>
 
       {/* RSRQ History */}
-      <div id="rsrq-history-card" className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-lg flex flex-col">
-        <div className="flex items-center justify-between mb-3">
+      <div id="rsrq-history-card" className="bg-slate-900/90 border border-slate-800 rounded-xl p-5 shadow-lg h-full flex flex-col justify-between">
+        <div className="min-h-[44px] flex items-center justify-between mb-3 border-b border-slate-800/80 pb-3">
           <div className="flex items-center gap-2">
             <BarChart2 className="w-4 h-4 text-blue-400" />
             <h3 className="text-sm font-semibold text-slate-100 flex items-center gap-2">
