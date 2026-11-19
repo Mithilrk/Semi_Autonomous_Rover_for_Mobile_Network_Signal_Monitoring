@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Wifi, Usb, HelpCircle, X, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
 
 interface ConnectionModalProps {
@@ -33,12 +33,16 @@ export const ConnectionModal: React.FC<ConnectionModalProps> = ({
   const [ip, setIp] = useState(roverIp);
   const [port, setPort] = useState(roverPort.toString());
 
+  useEffect(() => {
+    setIp(roverIp);
+    setPort(roverPort.toString());
+  }, [roverIp, roverPort]);
+
   if (!isOpen) return null;
 
   const handleSaveAndConnect = () => {
     const parsedPort = parseInt(port, 10) || 5000;
-    onUpdateConfig(ip, parsedPort);
-    onConnect();
+    onUpdateConfig(ip.trim() || '192.168.4.1', parsedPort);
   };
 
   const hasWebSerial = typeof navigator !== 'undefined' && 'serial' in navigator;

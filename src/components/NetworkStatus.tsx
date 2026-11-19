@@ -10,9 +10,9 @@ interface NetworkStatusProps {
 export const NetworkStatus: React.FC<NetworkStatusProps> = ({ data }) => {
   const network = data?.network || '--';
   const registration = data?.registration || '--';
-  const csq = data?.csq !== undefined && data?.csq !== -1 ? data.csq : '--';
-  const rsrp = data?.rsrp !== undefined ? `${data.rsrp} dBm` : '--';
-  const rsrq = data?.rsrq !== undefined ? `${data.rsrq} dB` : '--';
+  const csq = data?.csq !== undefined && data.csq >= 0 && data.csq <= 31 ? data.csq : '--';
+  const rsrq =
+    data?.rsrq !== undefined && data.rsrq !== 0 && data.rsrq !== 255 ? `${data.rsrq} dB` : '--';
   const mccmnc = data?.mccmnc || '--';
   const cellId = data?.cell_id || '--';
   const band = data?.band || '--';
@@ -119,7 +119,24 @@ export const NetworkStatus: React.FC<NetworkStatusProps> = ({ data }) => {
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400/80 shrink-0" />
           </div>
           <div className="flex items-center h-7">
-            <span className="text-base font-bold text-white truncate">{registration}</span>
+            <span
+              className={`text-base font-bold truncate ${
+                registration === 'NO_MODEM' || registration === 'NO_SIM' || registration === 'DENIED'
+                  ? 'text-rose-400'
+                  : registration === 'SEARCHING' ||
+                    registration === 'NO_SERVICE' ||
+                    registration === 'SIM_LOCKED'
+                  ? 'text-amber-400'
+                  : registration === 'REGISTERED' ||
+                    registration === 'ROAMING' ||
+                    registration === 'Online'
+                  ? 'text-emerald-400'
+                  : 'text-white'
+              }`}
+              title={registration}
+            >
+              {registration}
+            </span>
           </div>
         </div>
 

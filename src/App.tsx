@@ -64,7 +64,6 @@ function loadStoredHistory(): HistoryRecord[] {
 
 export function App() {
   const [data, setData] = useState<TelemetryData>(defaultTelemetry);
-  const [hasReceivedPackets, setHasReceivedPackets] = useState<boolean>(false);
   const [history, setHistory] = useState<HistoryRecord[]>(loadStoredHistory);
   const [selectedRatFilter, setSelectedRatFilter] = useState<NetworkFilter>('ALL');
   const [currentCommand, setCurrentCommand] = useState<RoverDirection>('S');
@@ -102,7 +101,7 @@ export function App() {
   const serialPortRef = useRef<any>(null);
   const serialReaderRef = useRef<any>(null);
 
-  const isConnected = isSerialConnected || isTcpConnected || hasReceivedPackets;
+  const isConnected = isSerialConnected || isTcpConnected;
 
   // Add data point to history with single standard timestamp (YYYY-MM-DD HH:mm:ss) up to 2000 samples
   const appendHistory = useCallback((telemetry: TelemetryData) => {
@@ -168,15 +167,27 @@ export function App() {
     }
   }, [isSerialConnected]);
 
-  // Only attempt auto-connect over TCP if running locally on localhost
+  // Sync bridge status and auto-connect over TCP when running locally
   useEffect(() => {
     const isLocal =
       typeof window !== 'undefined' &&
       (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1');
 
-    if (isLocal) {
-      handleConnectRover(roverIp, roverPort);
-    }
+    fetch('/api/rover/status')
+      .then((r) => r.json())
+      .then((status) => {
+        if (status?.connected) {
+          setIsTcpConnected(true);
+          setConnectionStatus('connected');
+        } else if (isLocal) {
+          handleConnectRover(roverIp, roverPort);
+        }
+      })
+      .catch(() => {
+        if (isLocal) {
+          handleConnectRover(roverIp, roverPort);
+        }
+      });
   }, []);
 
   // Listen to SSE stream from backend TCP bridge
@@ -204,7 +215,6 @@ export function App() {
           } else {
             // Valid telemetry packet received from ESP32 via TCP bridge!
             setIsTcpConnected(true);
-            setHasReceivedPackets(true);
             setConnectionStatus('connected');
             setData(parsed as TelemetryData);
             appendHistory(parsed as TelemetryData);
@@ -286,7 +296,7 @@ export function App() {
         if (resJson.success) {
           setLastCommandFeedback(`[TCP Bridge] Sent: ${command} (${directionLabel})`);
         } else {
-          setLastCommandFeedback(`Failed: ${resJson.error || 'Server error'}`);
+          setLastCommandFeedback(resJson.warning || `Failed: ${resJson.error || 'Not connected'}`);
         }
       } catch {
         // ignore
@@ -317,7 +327,9 @@ export function App() {
     }
 
     if (!('serial' in navigator)) {
-      alert('WebSerial is not supported in this browser. Please use Google Chrome or Microsoft Edge.');
+      setSerialNotice(
+        'WebSerial is not supported in this browser. Please use Google Chrome or Microsoft Edge.'
+      );
       return;
     }
 
@@ -355,7 +367,6 @@ export function App() {
                 if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
                   try {
                     const parsed = JSON.parse(trimmed);
-                    setHasReceivedPackets(true);
                     setData(parsed as TelemetryData);
                     appendHistory(parsed as TelemetryData);
                     if (parsed.command) {
@@ -392,7 +403,6 @@ export function App() {
       }
       setLastError(errorMsg);
       setSerialNotice(errorMsg);
-      alert(errorMsg);
     }
   };
 
@@ -482,8 +492,8 @@ export function App() {
                   ? 'USB Serial Connected'
                   : isTcpConnected
                   ? `Wi-Fi AP: ${roverIp}`
-                  : hasReceivedPackets
-                  ? 'Receiving Telemetry'
+                  : connectionStatus === 'connecting'
+                  ? `Connecting (${roverIp})...`
                   : `Disconnected (${roverIp})`}
               </span>
               <Settings className="w-3.5 h-3.5 text-slate-400 ml-1" />
