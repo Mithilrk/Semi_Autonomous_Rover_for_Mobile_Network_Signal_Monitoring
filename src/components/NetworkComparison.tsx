@@ -1,6 +1,6 @@
 import React from 'react';
 import { HistoryRecord, NetworkFilter, RoverDirection } from '../types';
-import { Radio, Zap, TowerControl, Layers, Filter } from 'lucide-react';
+import { Radio, Zap, TowerControl } from 'lucide-react';
 import { normalizeBand } from '../utils/offlineMap';
 
 interface NetworkComparisonProps {
@@ -10,6 +10,7 @@ interface NetworkComparisonProps {
   onSendModemRatLock: (cmd: RoverDirection) => void;
   currentNetwork: string;
   currentCellId?: string;
+  currentModemMode?: string;
 }
 
 interface BandRow {
@@ -61,8 +62,8 @@ export const NetworkComparison: React.FC<NetworkComparisonProps> = ({
   selectedRatFilter,
   onSelectRatFilter,
   onSendModemRatLock,
-  currentNetwork,
   currentCellId = '--',
+  currentModemMode,
 }) => {
   // Aggregate stats across supported bands
   const { stats, towerCount, cellChanges } = React.useMemo(() => {
@@ -110,7 +111,9 @@ export const NetworkComparison: React.FC<NetworkComparisonProps> = ({
       records.forEach((r) => {
         if (r.rsrp !== 0) {
           rsrpSum += r.rsrp;
-          if (r.rsrp < -105) dead++;
+          if (r.rsrp < -110) dead++;
+        } else if (r.csq >= 0 && r.csq < 5) {
+          dead++;
         }
         if (r.rsrq !== 0) rsrqSum += r.rsrq;
       });
@@ -298,13 +301,17 @@ export const NetworkComparison: React.FC<NetworkComparisonProps> = ({
           </div>
         </div>
 
-        {/* Hardware RAT lock buttons */}
+        {/* Hardware RAT lock buttons (highlights real AT+CNMP? mode from modem) */}
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-slate-500 text-[11px] hidden md:inline">Modem RAT:</span>
           <button
             type="button"
             onClick={() => onSendModemRatLock('A')}
-            className="px-2.5 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer"
+            className={`px-2.5 py-1 rounded text-xs font-medium flex items-center gap-1 transition-colors cursor-pointer border ${
+              currentModemMode === 'A'
+                ? 'bg-indigo-600/30 text-indigo-200 border-indigo-400 ring-1 ring-indigo-400/50 font-semibold'
+                : 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+            }`}
             title="Auto Multi-Mode (4G + 2G)"
           >
             <Zap className="w-3 h-3 text-indigo-400" />
@@ -313,7 +320,11 @@ export const NetworkComparison: React.FC<NetworkComparisonProps> = ({
           <button
             type="button"
             onClick={() => onSendModemRatLock('4')}
-            className="px-2.5 py-1 rounded bg-emerald-950/60 hover:bg-emerald-900/60 text-emerald-300 border border-emerald-800/50 text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+            className={`px-2.5 py-1 rounded text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer border ${
+              currentModemMode === '4'
+                ? 'bg-emerald-600/30 text-emerald-200 border-emerald-400 ring-1 ring-emerald-400/50'
+                : 'bg-emerald-950/60 hover:bg-emerald-900/60 text-emerald-300 border-emerald-800/50'
+            }`}
             title="Force 4G LTE Only"
           >
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
@@ -322,7 +333,11 @@ export const NetworkComparison: React.FC<NetworkComparisonProps> = ({
           <button
             type="button"
             onClick={() => onSendModemRatLock('2')}
-            className="px-2.5 py-1 rounded bg-orange-950/60 hover:bg-orange-900/60 text-orange-300 border border-orange-800/50 text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer"
+            className={`px-2.5 py-1 rounded text-xs font-semibold flex items-center gap-1 transition-colors cursor-pointer border ${
+              currentModemMode === '2'
+                ? 'bg-orange-600/30 text-orange-200 border-orange-400 ring-1 ring-orange-400/50'
+                : 'bg-orange-950/60 hover:bg-orange-900/60 text-orange-300 border-orange-800/50'
+            }`}
             title="Force 2G GSM Only"
           >
             <span className="w-1.5 h-1.5 rounded-full bg-orange-400"></span>

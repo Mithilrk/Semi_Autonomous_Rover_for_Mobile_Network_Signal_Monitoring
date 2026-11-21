@@ -24,6 +24,7 @@ export interface TelemetryData {
   temperature: number;
   rover: string;
   command: string;
+  mode?: string;
 }
 
 export interface HistoryRecord {

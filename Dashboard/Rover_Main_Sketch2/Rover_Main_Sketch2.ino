@@ -1,8 +1,12 @@
 #include <Wire.h>
 #include <WiFi.h>
+#include <esp_system.h>
 #include <Adafruit_GFX.h>
 #include <Adafruit_SSD1306.h>
 #include <TinyGPSPlus.h>
+
+// Set to 1 to print raw AT responses on Serial Monitor for debugging
+#define VERBOSE_MODEM_DEBUG 0
 
 // ============================================================
 //                         WIFI (ACCESS POINT MODE)
@@ -24,10 +28,11 @@ bool sendJsonPending = false;
 //                         MOTOR PINS
 // ============================================================
 
+// Glitch-free L298N direction pins (avoids boot PWM/strapping glitches on GPIO 14 & 13)
 #define IN1 27
-#define IN2 14
+#define IN2 18
 #define IN3 26
-#define IN4 13
+#define IN4 19
 
 // ============================================================
 //                         BUZZER
@@ -38,7 +43,7 @@ unsigned long buzzerEndTime = 0;
 bool buzzerActive = false;
 unsigned long lastReverseBeep = 0;
 
-// Rover state variables (declared before updateBuzzer)
+// Rover state variables
 char currentCommand = 'S';
 String roverStatus = "STOPPED";
 char pendingRatCmd = 0;
@@ -47,18 +52,21 @@ bool inATCommand = false;
 void triggerBuzzer(unsigned long durationMs = 150) {
   pinMode(BUZZER_PIN, OUTPUT);
   digitalWrite(BUZZER_PIN, HIGH);
-  buzzerEndTime = millis() + durationMs;
+  unsigned long newEnd = millis() + durationMs;
+  if (!buzzerActive || newEnd > buzzerEndTime) {
+    buzzerEndTime = newEnd;
+  }
   buzzerActive = true;
 }
 
 void updateBuzzer() {
-  if (buzzerActive && millis() >= buzzerEndTime) {
+  if (buzzerActive && (long)(millis() - buzzerEndTime) >= 0) {
     digitalWrite(BUZZER_PIN, LOW);
     buzzerActive = false;
   }
 
-  // Reverse warning beep when driving in reverse ('B')
-  if (currentCommand == 'B') {
+  // Reverse warning beep when driving in reverse ('B') — never cut short an active horn/alarm
+  if (currentCommand == 'B' && !buzzerActive) {
     if (millis() - lastReverseBeep > 500) {
       lastReverseBeep = millis();
       triggerBuzzer(75);
@@ -96,6 +104,7 @@ HardwareSerial modem(1);
 #define MODEM_TX 17
 
 bool modemOnline = false;
+bool modemWarningPrinted = false;
 
 // ============================================================
 //                         MPU6050
@@ -104,6 +113,7 @@ bool modemOnline = false;
 #define MPU6050_ADDR 0x68
 uint8_t activeMPUAddr = 0x68;
 bool mpuAvailable = false;
+bool mpuMissingLogged = false;
 unsigned long lastMPUAttempt = 0;
 
 // ============================================================
@@ -113,6 +123,8 @@ unsigned long lastMPUAttempt = 0;
 #define SCREEN_WIDTH 128
 #define SCREEN_HEIGHT 64
 #define OLED_ADDR 0x3C
+
+bool oledAvailable = false;
 
 Adafruit_SSD1306 display(
   SCREEN_WIDTH,
@@ -135,6 +147,7 @@ String cellHex = "--";
 String cellID = "--";
 String band = "--";
 String earfcn = "--";
+String modemMode = "A";      // Real AT+CNMP mode: "4" (LTE), "2" (GSM), "A" (Auto)
 
 // Signal
 int csq = -1;
@@ -162,8 +175,8 @@ unsigned long lastOLEDPageSwitch = 0;
 int oledPage = 0; // 0 = MPU6050+GPS, 1 = LTE Status
 const unsigned long OLED_PAGE_INTERVAL = 3000;
 
-const unsigned long LTE_INTERVAL = 4000;
-const unsigned long JSON_INTERVAL = 2000;
+const unsigned long LTE_INTERVAL = 5000;
+const unsigned long JSON_INTERVAL = 2500;
 const unsigned long OLED_INTERVAL = 1000;
 
 // Safety timeout (2500ms gives reliable Wi-Fi heartbeat window while ensuring deadman safety)
@@ -177,7 +190,7 @@ void readSerialCommands();
 void motorSafetyCheck();
 void sendJSON();
 void serviceFastTasks();
-String sendATCommand(String command, unsigned long timeout = 1000);
+String sendATCommand(String command, unsigned long timeout = 1200);
 bool initModem();
 void applyRatCommand(char cmd);
 void getCSQ();
@@ -185,10 +198,25 @@ void getRegistration();
 void getCPSI();
 void getCOPS();
 void getCESQ();
+void getModemMode();
 
 // ============================================================
 //                      UTILITY HELPERS
 // ============================================================
+
+const char* getResetReasonText() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:  return "POWERON (Normal)";
+    case ESP_RST_SW:       return "SOFTWARE RESET";
+    case ESP_RST_PANIC:    return "CRASH / PANIC";
+    case ESP_RST_INT_WDT:  return "INTERRUPT WDT";
+    case ESP_RST_TASK_WDT: return "TASK WDT";
+    case ESP_RST_WDT:      return "OTHER WDT";
+    case ESP_RST_BROWNOUT: return "BROWNOUT (Power supply too weak!)";
+    case ESP_RST_EXT:      return "EXTERNAL RESET BUTTON";
+    default:               return "OTHER";
+  }
+}
 
 String sanitizeJson(const String& input) {
   String out = "";
@@ -290,34 +318,40 @@ void applyRatCommand(char cmd) {
     initModem();
   }
   if (!modemOnline) {
-    Serial.println("MODEM CMD IGNORED: A7670C not responding");
+    Serial.println("[MODEM] Ignored RAT lock: A7670C offline");
     return;
   }
 
   if (cmd == '4') {
-    Serial.println("MODEM CMD: Force 4G LTE Only (AT+CNMP=38)");
-    sendATCommand("AT+CNMP=38", 1200);
+    Serial.println("[MODEM] Force 4G LTE Only (AT+CNMP=38)");
+    sendATCommand("AT+CNMP=38", 1500);
   } else if (cmd == '2') {
-    Serial.println("MODEM CMD: Force 2G GSM Only (AT+CNMP=13)");
-    sendATCommand("AT+CNMP=13", 1200);
+    Serial.println("[MODEM] Force 2G GSM Only (AT+CNMP=13)");
+    sendATCommand("AT+CNMP=13", 1500);
   } else if (cmd == 'A') {
-    Serial.println("MODEM CMD: Auto 4G LTE & 2G GSM (AT+CNMP=2)");
-    sendATCommand("AT+CNMP=2", 1200);
+    Serial.println("[MODEM] Auto 4G LTE & 2G GSM (AT+CNMP=2)");
+    sendATCommand("AT+CNMP=2", 1500);
   }
 
   triggerBuzzer(120);
+  getModemMode();
   getRegistration();
   getCPSI();
-  getCOPS();
-  getCESQ();
+  if (registration != "NO_SERVICE") {
+    getCOPS();
+    getCESQ();
+  }
   sendJSON();
 }
 
 void processCommand(char cmd) {
   cmd = toupper(cmd);
 
-  Serial.print("ROVER CMD EXECUTED: ");
-  Serial.println(cmd);
+  // Ignore any stray or unrecognized characters
+  if (cmd != 'F' && cmd != 'B' && cmd != 'L' && cmd != 'R' &&
+      cmd != 'S' && cmd != 'H' && cmd != '4' && cmd != '2' && cmd != 'A') {
+    return;
+  }
 
   switch (cmd) {
     case 'F':
@@ -347,10 +381,8 @@ void processCommand(char cmd) {
 
     case 'H':
       triggerBuzzer(400);
-      Serial.println("BUZZER: Horn / Vehicle Locator sounded!");
       break;
 
-    // Modem Network Mode Selection (AT+CNMP)
     case '4':
     case '2':
     case 'A':
@@ -359,9 +391,6 @@ void processCommand(char cmd) {
       } else {
         applyRatCommand(cmd);
       }
-      break;
-
-    default:
       break;
   }
 }
@@ -375,16 +404,13 @@ void readLaptopCommands() {
     return;
   }
 
-  while (laptopClient.available()) {
+  int count = 0;
+  while (laptopClient.available() && count < 32) {
     char cmd = laptopClient.read();
-
+    count++;
     if (cmd == '\n' || cmd == '\r' || cmd == ' ') {
       continue;
     }
-
-    Serial.print("WIFI CMD RECEIVED: ");
-    Serial.println(cmd);
-
     processCommand(cmd);
   }
 }
@@ -394,13 +420,13 @@ void readLaptopCommands() {
 // ============================================================
 
 void readSerialCommands() {
-  while (Serial.available()) {
+  int count = 0;
+  while (Serial.available() && count < 32) {
     char cmd = Serial.read();
-
+    count++;
     if (cmd == '\n' || cmd == '\r' || cmd == ' ') {
       continue;
     }
-
     processCommand(cmd);
   }
 }
@@ -413,7 +439,6 @@ void motorSafetyCheck() {
   if (currentCommand != 'S') {
     if (millis() - lastCommandTime > COMMAND_TIMEOUT) {
       stopMotors();
-      Serial.println("SAFETY: Command timeout -> Motors stopped");
     }
   }
 }
@@ -442,15 +467,20 @@ void initializeMPU6050() {
   if (err == 0) {
     activeMPUAddr = 0x68;
     mpuAvailable = true;
+    mpuMissingLogged = false;
   } else {
     Wire.beginTransmission(0x69);
     err = Wire.endTransmission();
     if (err == 0) {
       activeMPUAddr = 0x69;
       mpuAvailable = true;
+      mpuMissingLogged = false;
     } else {
       mpuAvailable = false;
-      Serial.println("MPU6050 not detected at 0x68 or 0x69 (Check VCC/GND/SDA/SCL wiring).");
+      if (!mpuMissingLogged) {
+        Serial.println("[IMU] MPU6050 not detected at 0x68/0x69 (will auto-retry silently).");
+        mpuMissingLogged = true;
+      }
       return;
     }
   }
@@ -461,25 +491,25 @@ void initializeMPU6050() {
   Wire.write(0x00);
   Wire.endTransmission(true);
 
-  // Accelerometer ±2g (Register 0x1C = 0x00)
+  // Accelerometer +/-2g (Register 0x1C = 0x00)
   Wire.beginTransmission(activeMPUAddr);
   Wire.write(0x1C);
   Wire.write(0x00);
   Wire.endTransmission(true);
 
-  // Gyroscope ±250 deg/s (Register 0x1B = 0x00)
+  // Gyroscope +/-250 deg/s (Register 0x1B = 0x00)
   Wire.beginTransmission(activeMPUAddr);
   Wire.write(0x1B);
   Wire.write(0x00);
   Wire.endTransmission(true);
 
-  Serial.print("MPU6050 initialized successfully at 0x");
+  Serial.print("[IMU] MPU6050 ready at 0x");
   Serial.println(activeMPUAddr, HEX);
 }
 
 void readMPU6050() {
   if (!mpuAvailable) {
-    if (millis() - lastMPUAttempt > 3000) {
+    if (millis() - lastMPUAttempt > 5000) {
       lastMPUAttempt = millis();
       initializeMPU6050();
     }
@@ -512,17 +542,14 @@ void readMPU6050() {
   int16_t rawGy = Wire.read() << 8 | Wire.read();
   int16_t rawGz = Wire.read() << 8 | Wire.read();
 
-  // ±2g => 16384 LSB/g
   ax = rawAx / 16384.0;
   ay = rawAy / 16384.0;
   az = rawAz / 16384.0;
 
-  // ±250 dps => 131 LSB/(deg/s)
   gx = rawGx / 131.0;
   gy = rawGy / 131.0;
   gz = rawGz / 131.0;
 
-  // MPU6050 temperature formula
   temperature = (rawTemp / 340.0) + 36.53;
 }
 
@@ -533,8 +560,9 @@ void readMPU6050() {
 String sendATCommand(String command, unsigned long timeout) {
   inATCommand = true;
 
-  // Flush any leftover unsolicited bytes
-  while (modem.available()) {
+  // Flush leftover UART bytes (capped so floating pin noise can never lock up)
+  int flushLimit = 256;
+  while (modem.available() && flushLimit-- > 0) {
     modem.read();
   }
 
@@ -546,9 +574,13 @@ String sendATCommand(String command, unsigned long timeout) {
   unsigned long start = millis();
 
   while (millis() - start < timeout) {
-    while (modem.available()) {
-      char c = modem.read();
-      response += c;
+    int batch = 0;
+    while (modem.available() && batch < 64) {
+      char c = (char)modem.read();
+      batch++;
+      if (response.length() < 512) {
+        response += c;
+      }
     }
 
     if (response.indexOf("\nOK\r") >= 0 ||
@@ -560,20 +592,29 @@ String sendATCommand(String command, unsigned long timeout) {
       break;
     }
 
-    // Keep Wi-Fi, TCP, GPS, motors, and buzzer responsive while waiting!
     serviceFastTasks();
     delay(2);
   }
 
-  // Drain any trailing newline chars right after OK
+  // Brief drain for trailing CR/LF
   unsigned long drainStart = millis();
-  while (millis() - drainStart < 15) {
-    while (modem.available()) {
+  while (millis() - drainStart < 15 && response.length() < 512) {
+    if (modem.available()) {
       response += (char)modem.read();
+    } else {
+      delay(1);
     }
   }
 
   inATCommand = false;
+
+#if VERBOSE_MODEM_DEBUG
+  Serial.print("[AT] ");
+  Serial.print(command);
+  Serial.print(" => ");
+  Serial.println(response);
+#endif
+
   return response;
 }
 
@@ -583,27 +624,58 @@ String sendATCommand(String command, unsigned long timeout) {
 
 bool initModem() {
   for (int attempt = 1; attempt <= 3; attempt++) {
-    String resp = sendATCommand("AT", 450);
+    String resp = sendATCommand("AT", 800);
     if (resp.indexOf("OK") >= 0) {
       modemOnline = true;
-      Serial.println("A7670C responded OK! Configuring modem...");
-      sendATCommand("ATE0", 500);      // Disable command echo for clean parsing
-      sendATCommand("AT+CMEE=2", 500); // Verbose SIM/network errors
+      modemWarningPrinted = false;
+      Serial.println("[MODEM] A7670C online! Configuring AT interface...");
+      sendATCommand("ATE0", 600);
+      sendATCommand("AT+CMEE=2", 600);
 
-      // Ensure RF functionality is enabled (CFUN=1)
-      String cfun = sendATCommand("AT+CFUN?", 600);
+      String cfun = sendATCommand("AT+CFUN?", 800);
       if (cfun.indexOf("+CFUN: 0") >= 0 || cfun.indexOf("+CFUN: 4") >= 0) {
-        Serial.println("Enabling A7670C RF radio (AT+CFUN=1)...");
-        sendATCommand("AT+CFUN=1", 1000);
+        Serial.println("[MODEM] Enabling RF radio (AT+CFUN=1)...");
+        sendATCommand("AT+CFUN=1", 1200);
       }
+
+      // Reset to Auto 4G/2G on fresh boot so a previous "Force 2G" demo doesn't stick silently,
+      // then read back the actual AT+CNMP? mode for the dashboard
+      sendATCommand("AT+CNMP=2", 800);
+      getModemMode();
       return true;
     }
     serviceFastTasks();
   }
 
   modemOnline = false;
-  Serial.println("WARN: A7670C did not respond to AT (Check 9-12V power, GND, TX->16, RX->17).");
+  if (!modemWarningPrinted) {
+    Serial.println("[MODEM] No reply to AT (Check 9-12V power, common GND, TX->16, RX->17).");
+    modemWarningPrinted = true;
+  }
   return false;
+}
+
+void getModemMode() {
+  String resp = sendATCommand("AT+CNMP?", 800);
+  int idx = resp.indexOf("+CNMP:");
+  if (idx < 0) return;
+
+  int endIdx = resp.indexOf('\n', idx);
+  String line = (endIdx > idx) ? resp.substring(idx, endIdx) : resp.substring(idx);
+  line.replace("\r", "");
+  int colon = line.indexOf(':');
+  if (colon < 0) return;
+
+  String val = line.substring(colon + 1);
+  val.trim();
+  int code = val.toInt();
+  if (code == 38) {
+    modemMode = "4";
+  } else if (code == 13) {
+    modemMode = "2";
+  } else {
+    modemMode = "A";
+  }
 }
 
 // ============================================================
@@ -611,7 +683,7 @@ bool initModem() {
 // ============================================================
 
 void getCSQ() {
-  String response = sendATCommand("AT+CSQ", 800);
+  String response = sendATCommand("AT+CSQ", 1000);
 
   int index = response.indexOf("+CSQ:");
   if (index >= 0) {
@@ -629,7 +701,7 @@ void getCSQ() {
       if (parsed >= 0 && parsed <= 31) {
         csq = parsed;
       } else {
-        csq = -1; // 99 = unknown / no signal
+        csq = -1;
       }
     }
   }
@@ -657,7 +729,6 @@ int parseRegStatus(const String& response, const String& tag) {
   if (comma < 0) return -1;
 
   String stat = value.substring(comma + 1);
-  // Stop at next comma if extended CEREG format (e.g. 2,1,"23D2","062E23F5",7)
   int nextComma = stat.indexOf(',');
   if (nextComma >= 0) {
     stat = stat.substring(0, nextComma);
@@ -679,12 +750,12 @@ void applyRegStatusCode(int status) {
 }
 
 void getRegistration() {
-  String ceregResp = sendATCommand("AT+CEREG?", 800);
+  String ceregResp = sendATCommand("AT+CEREG?", 1000);
   int status = parseRegStatus(ceregResp, "+CEREG:");
 
   // If not registered on 4G LTE, also check 2G GSM registration (AT+CREG?)
   if (status != 1 && status != 5) {
-    String cregResp = sendATCommand("AT+CREG?", 800);
+    String cregResp = sendATCommand("AT+CREG?", 1000);
     int gsmStatus = parseRegStatus(cregResp, "+CREG:");
     if (gsmStatus == 1 || gsmStatus == 5 || status < 0) {
       status = gsmStatus;
@@ -701,7 +772,7 @@ void getRegistration() {
 // ============================================================
 
 void getCPSI() {
-  String response = sendATCommand("AT+CPSI?", 1000);
+  String response = sendATCommand("AT+CPSI?", 1500);
 
   int index = response.indexOf("+CPSI:");
   if (index < 0) {
@@ -725,7 +796,6 @@ void getCPSI() {
   String data = line.substring(colon + 1);
   data.trim();
 
-  // Split comma-separated CPSI fields
   String fields[20];
   int fieldCount = 0;
   int start = 0;
@@ -746,35 +816,13 @@ void getCPSI() {
   String mode = fields[0];
   mode.toUpperCase();
 
-  // Handle NO SERVICE cleanly
   if (mode.indexOf("NO SERVICE") >= 0) {
-    rawRat = "NO SERVICE";
-    registration = "NO_SERVICE";
-    band = "--";
-    earfcn = "--";
-    cellID = "--";
-    cellHex = "--";
-    rsrp = 0;
-    rsrq = 0;
+    resetCellularData("NO_SERVICE");
     return;
   }
 
   rawRat = fields[0];
 
-  // ----------------------------------------------------------
-  // SIMCom A7670C LTE CPSI format:
-  // +CPSI: LTE,Online,404-45,0x23D2,103683605,235,EUTRAN-BAND40,39275,5,5,-110,-920,-650,15
-  //  [0] System Mode   : LTE
-  //  [1] Op Mode       : Online
-  //  [2] MCC-MNC       : 404-45
-  //  [3] TAC (Hex)     : 0x23D2
-  //  [4] SCellID (Dec) : 103683605   <-- Real Cell ID! (Do NOT overwrite with TAC)
-  //  [5] PCID          : 235
-  //  [6] Band          : EUTRAN-BAND40
-  //  [7] EARFCN        : 39275
-  //  [10] RSRQ         : -110 (0.1 dB) or -11 (dB)
-  //  [11] RSRP         : -920 (0.1 dBm) or -92 (dBm)
-  // ----------------------------------------------------------
   if (mode.indexOf("LTE") >= 0) {
     if (fieldCount >= 2 && fields[1].length() > 0 && registration == "--") {
       registration = fields[1];
@@ -785,7 +833,7 @@ void getCPSI() {
     if (fieldCount >= 7 && fields[6].length() > 0) band = fields[6];
     if (fieldCount >= 8 && fields[7].length() > 0) earfcn = fields[7];
 
-    // Parse RSRQ from fields[10] (handles both tenths like -110 and direct dB like -11)
+    // Parse RSRQ from fields[10] (supports tenths like -110 or direct dB like -11)
     if (fieldCount >= 11 && fields[10].length() > 0) {
       float rawRsrq = fields[10].toFloat();
       if (rawRsrq < -30.0 && rawRsrq >= -300.0) {
@@ -795,7 +843,7 @@ void getCPSI() {
       }
     }
 
-    // Parse RSRP from fields[11] (handles both tenths like -920 and direct dBm like -92)
+    // Parse RSRP from fields[11] (supports tenths like -920 or direct dBm like -92)
     if (fieldCount >= 12 && fields[11].length() > 0) {
       float rawRsrp = fields[11].toFloat();
       if (rawRsrp < -150.0 && rawRsrp >= -1500.0) {
@@ -804,12 +852,7 @@ void getCPSI() {
         rsrp = rawRsrp;
       }
     }
-  }
-  // ----------------------------------------------------------
-  // SIMCom A7670C GSM CPSI format:
-  // +CPSI: GSM,Online,404-45,0x23D2,12345,102 EGSM 900,-75,0,32-32
-  // ----------------------------------------------------------
-  else if (mode.indexOf("GSM") >= 0) {
+  } else if (mode.indexOf("GSM") >= 0) {
     if (fieldCount >= 2 && fields[1].length() > 0 && registration == "--") {
       registration = fields[1];
     }
@@ -827,7 +870,6 @@ void getCPSI() {
         earfcn = fields[5];
       }
     }
-    // In 2G GSM mode there is no LTE RSRP/RSRQ; dashboard uses CSQ -> RSSI fallback
     rsrp = 0;
     rsrq = 0;
   }
@@ -867,7 +909,7 @@ String resolveCarrierFromMccMnc(const String& code) {
 }
 
 void getCOPS() {
-  String response = sendATCommand("AT+COPS?", 800);
+  String response = sendATCommand("AT+COPS?", 1000);
   int quote1 = response.indexOf('"');
   if (quote1 >= 0) {
     int quote2 = response.indexOf('"', quote1 + 1);
@@ -884,7 +926,6 @@ void getCOPS() {
     operatorName = resolveCarrierFromMccMnc(mccmnc);
   }
 
-  // Combine RAT + Operator so dashboard can detect BOTH SIM provider AND 4G/2G RAT
   String ratPrefix = "";
   String ratUpper = rawRat;
   ratUpper.toUpperCase();
@@ -917,14 +958,13 @@ void getCOPS() {
 // ============================================================
 
 void getCESQ() {
-  String response = sendATCommand("AT+CESQ", 800);
+  String response = sendATCommand("AT+CESQ", 1000);
 
   int index = response.indexOf("+CESQ:");
   if (index < 0) {
     return;
   }
 
-  // Isolate ONLY the +CESQ: line so "OK" never pollutes value parsing
   int endIdx = response.indexOf('\n', index);
   String line = (endIdx > index) ? response.substring(index, endIdx) : response.substring(index);
   line.replace("\r", "");
@@ -956,7 +996,6 @@ void getCESQ() {
   }
 
   // +CESQ: rxlev, ber, rscp, ecno, rsrq, rsrp
-  // Only overwrite rsrq/rsrp if CESQ returned valid LTE indices (not 255/99)
   if (valueIndex >= 6) {
     int rsrqIndex = values[4];
     int rsrpIndex = values[5];
@@ -976,71 +1015,51 @@ void getCESQ() {
 // ============================================================
 
 void updateLTEData() {
-  Serial.println();
-  Serial.println("================ LTE UPDATE ================");
-
-  // Auto-detect modem if it powered up after ESP32
   if (!modemOnline) {
     if (!initModem()) {
       resetCellularData("NO_MODEM");
-      Serial.println("Status: NO_MODEM (A7670C not responding on GPIO 16/17)");
-      Serial.println("============================================");
       return;
     }
   }
 
-  // Quick AT liveness check (prevents 8s hang if modem loses power)
-  String ping = sendATCommand("AT", 400);
+  // Quick AT liveness check
+  String ping = sendATCommand("AT", 600);
   if (ping.indexOf("OK") < 0) {
-    ping = sendATCommand("AT", 400);
+    ping = sendATCommand("AT", 600);
   }
   if (ping.indexOf("OK") < 0) {
     modemOnline = false;
     resetCellularData("NO_MODEM");
-    Serial.println("Status: NO_MODEM (Lost communication with A7670C)");
-    Serial.println("============================================");
     return;
   }
 
-  // Verify SIM card presence before polling network metrics
-  String cpin = sendATCommand("AT+CPIN?", 600);
-  if (cpin.indexOf("READY") < 0) {
-    if (cpin.indexOf("SIM PIN") >= 0 || cpin.indexOf("SIM PUK") >= 0) {
-      resetCellularData("SIM_LOCKED");
-      Serial.println("Status: SIM_LOCKED (Disable SIM PIN lock)");
-    } else {
-      resetCellularData("NO_SIM");
-      Serial.println("Status: NO_SIM (Check SIM card seating / orientation)");
-    }
-    Serial.println("============================================");
+  // Check SIM card state (only short-circuit on explicit SIM fault)
+  String cpin = sendATCommand("AT+CPIN?", 800);
+  String cpinUpper = cpin;
+  cpinUpper.toUpperCase();
+  if (cpinUpper.indexOf("SIM PIN") >= 0 || cpinUpper.indexOf("SIM PUK") >= 0) {
+    resetCellularData("SIM_LOCKED");
+    return;
+  }
+  if (cpinUpper.indexOf("NOT INSERTED") >= 0 || cpinUpper.indexOf("SIM FAILURE") >= 0 ||
+      cpinUpper.indexOf("CME ERROR: 10") >= 0) {
+    resetCellularData("NO_SIM");
     return;
   }
 
   getCSQ();
   getRegistration();
   getCPSI();
-  getCOPS();
-  getCESQ();
-
-  Serial.println("Network: " + networkType);
-  Serial.println("Registration: " + registration);
-  Serial.println("MCCMNC: " + mccmnc);
-  Serial.println("Cell Hex: " + cellHex);
-  Serial.println("Cell ID: " + cellID);
-  Serial.println("Band: " + band);
-  Serial.println("EARFCN: " + earfcn);
-  Serial.print("CSQ: "); Serial.println(csq);
-  Serial.print("RSRP: "); Serial.println(rsrp);
-  Serial.print("RSRQ: "); Serial.println(rsrq);
-
-  // Cellular Dead-Zone Audible Warning (only when actively registered on a network)
-  bool isReg = (registration == "REGISTERED" || registration == "ROAMING" || registration == "Online");
-  if (isReg && ((rsrp < -110.0 && rsrp != 0.0) || (csq < 5 && csq >= 0))) {
-    Serial.println("ALERT: Cellular Dead Zone detected! Sounding audible warning.");
-    triggerBuzzer(220);
+  if (registration != "NO_SERVICE") {
+    getCOPS();
+    getCESQ();
   }
 
-  Serial.println("============================================");
+  // Cellular Dead-Zone Audible Warning (only when actively registered)
+  bool isReg = (registration == "REGISTERED" || registration == "ROAMING" || registration == "Online");
+  if (isReg && ((rsrp < -110.0 && rsrp != 0.0) || (csq < 5 && csq >= 0))) {
+    triggerBuzzer(220);
+  }
 }
 
 // ============================================================
@@ -1048,8 +1067,10 @@ void updateLTEData() {
 // ============================================================
 
 void updateGPS() {
-  while (GPSserial.available()) {
+  int count = 0;
+  while (GPSserial.available() && count < 128) {
     gps.encode(GPSserial.read());
+    count++;
   }
 }
 
@@ -1068,7 +1089,7 @@ void sendJSON() {
   json += ",\"sat\":";
   json += gps.satellites.isValid() ? String(gps.satellites.value()) : "0";
 
-  // NETWORK (sanitized so UART noise can never break JSON.parse)
+  // NETWORK
   json += ",\"network\":\"" + sanitizeJson(networkType) + "\"";
   json += ",\"registration\":\"" + sanitizeJson(registration) + "\"";
   json += ",\"mccmnc\":\"" + sanitizeJson(mccmnc) + "\"";
@@ -1094,6 +1115,7 @@ void sendJSON() {
   // ROVER
   json += ",\"rover\":\"" + sanitizeJson(roverStatus) + "\"";
   json += ",\"command\":\"" + String(currentCommand) + "\"";
+  json += ",\"mode\":\"" + sanitizeJson(modemMode) + "\"";
   json += "}";
 
   // Send over Wi-Fi TCP if client is connected
@@ -1104,7 +1126,7 @@ void sendJSON() {
     }
   }
 
-  // Also output to Serial for WebSerial / USB Dashboard streaming
+  // Output single clean JSON line on USB Serial (used by WebSerial & Serial Monitor)
   Serial.println(json);
 }
 
@@ -1113,6 +1135,10 @@ void sendJSON() {
 // ============================================================
 
 void updateOLED() {
+  if (!oledAvailable) {
+    return;
+  }
+
   if (millis() - lastOLEDPageSwitch >= OLED_PAGE_INTERVAL) {
     lastOLEDPageSwitch = millis();
     oledPage = (oledPage + 1) % 2;
@@ -1123,7 +1149,6 @@ void updateOLED() {
   display.setTextColor(SSD1306_WHITE);
 
   if (oledPage == 0) {
-    // PAGE 1: MPU6050 INERTIAL MOTION & GPS NAVIGATION
     display.setCursor(0, 0);
     display.println("--- MPU6050 & GPS ---");
 
@@ -1165,7 +1190,6 @@ void updateOLED() {
     display.print(gps.satellites.isValid() ? gps.satellites.value() : 0);
     display.println("    [P1/2]");
   } else {
-    // PAGE 2: 4G LTE MODEM & NETWORK STATUS
     display.setCursor(0, 0);
     display.println("--- 4G LTE STATUS ---");
 
@@ -1197,40 +1221,34 @@ void updateOLED() {
 }
 
 // ============================================================
-//              WIFI AP SETUP (STABLE & BROWNOUT-SAFE)
+//              WIFI AP SETUP (ESP32 CORE 2.x & 3.x SAFE)
 // ============================================================
 
 void connectWiFi() {
-  Serial.println();
-  Serial.println("======================================");
-  Serial.println("Starting ESP32 Access Point (AP Mode)...");
-  Serial.println("======================================");
-
   WiFi.persistent(false);
-  WiFi.disconnect(true, true);
   WiFi.mode(WIFI_AP);
-  WiFi.setSleep(false); // Prevent AP beacon drops from modem sleep
+  WiFi.setSleep(false);
+  delay(100);
 
-  WiFi.softAPConfig(AP_IP, AP_GATEWAY, AP_SUBNET);
+  // Start softAP; ESP32 defaults to 192.168.4.1 so only call softAPConfig if IP differs
+  // (avoids unnecessary DHCP server restart on first laptop connection)
   bool started = WiFi.softAP(AP_SSID, AP_PASSWORD, 6, 0, 4);
+  delay(100);
+  if (WiFi.softAPIP() != AP_IP) {
+    WiFi.softAPConfig(AP_IP, AP_GATEWAY, AP_SUBNET);
+  }
 
-  // Lower TX power slightly (15 dBm vs 19.5 dBm) to prevent brownout resets
-  // when A7670C + L298N draw peak current simultaneously
+  // Slightly lower TX power (15 dBm) prevents brownout resets when modem + motors draw spikes
   WiFi.setTxPower(WIFI_POWER_15dBm);
 
   IPAddress myIP = WiFi.softAPIP();
-
-  Serial.println(started ? "WiFi Access Point ACTIVE!" : "WiFi AP start failed!");
-  Serial.print("SSID: ");
-  Serial.println(AP_SSID);
-  Serial.print("Password: ");
-  Serial.println(AP_PASSWORD);
-  Serial.print("Fixed ESP32 IP address: ");
-  Serial.println(myIP);
-  Serial.print(">>> Connect dashboard to: ");
+  Serial.print("[WIFI] AP ");
+  Serial.print(started ? "ACTIVE" : "FAILED");
+  Serial.print(" | SSID: ");
+  Serial.print(AP_SSID);
+  Serial.print(" | IP: ");
   Serial.print(myIP);
-  Serial.println(":5000 <<<");
-  Serial.println("======================================");
+  Serial.println(":5000");
 }
 
 // ============================================================
@@ -1238,13 +1256,13 @@ void connectWiFi() {
 // ============================================================
 
 void checkWiFi() {
-  if (millis() - lastWiFiCheck < 5000) {
+  if (millis() - lastWiFiCheck < 10000) {
     return;
   }
   lastWiFiCheck = millis();
 
   if (WiFi.getMode() != WIFI_AP || WiFi.softAPIP() == IPAddress(0, 0, 0, 0)) {
-    Serial.println("WARN: WiFi AP dropped! Restarting ROVER_ESP32...");
+    Serial.println("[WIFI] AP inactive, restarting ROVER_ESP32...");
     connectWiFi();
     server.begin();
   }
@@ -1255,25 +1273,18 @@ void checkWiFi() {
 // ============================================================
 
 void checkLaptopClient() {
-  // Always accept a newly connecting client (fixes stale half-open socket lockout!)
   WiFiClient newClient = server.available();
   if (newClient) {
     if (laptopClient) {
-      Serial.println("Replacing previous TCP client with new dashboard connection.");
       laptopClient.stop();
     }
     laptopClient = newClient;
     laptopClient.setNoDelay(true);
 
-    Serial.println();
-    Serial.println("==========================================");
-    Serial.println("Laptop connected wirelessly via Wi-Fi TCP!");
-    Serial.print("Laptop IP: ");
+    Serial.print("[TCP] Dashboard connected from ");
     Serial.println(laptopClient.remoteIP());
-    Serial.println("==========================================");
     lastCommandTime = millis();
 
-    // Immediately push current telemetry snapshot so dashboard populates right away
     if (!inATCommand) {
       sendJSON();
     } else {
@@ -1282,9 +1293,8 @@ void checkLaptopClient() {
     return;
   }
 
-  // Clean up disconnected client
   if (laptopClient && !laptopClient.connected()) {
-    Serial.println("Laptop Wi-Fi client disconnected.");
+    Serial.println("[TCP] Dashboard disconnected.");
     laptopClient.stop();
   }
 }
@@ -1294,68 +1304,73 @@ void checkLaptopClient() {
 // ============================================================
 
 void setup() {
-  Serial.begin(115200);
-  delay(500);
-
-  Serial.println();
-  Serial.println("======================================");
-  Serial.println(" MOBILE NETWORK MONITORING ROVER");
-  Serial.println("======================================");
-
-  // Motor setup
+  // Lock all motor pins LOW immediately at boot before anything else runs
+  digitalWrite(IN1, LOW);
+  digitalWrite(IN2, LOW);
+  digitalWrite(IN3, LOW);
+  digitalWrite(IN4, LOW);
   pinMode(IN1, OUTPUT);
   pinMode(IN2, OUTPUT);
   pinMode(IN3, OUTPUT);
   pinMode(IN4, OUTPUT);
   stopMotors();
 
+  Serial.begin(115200);
+  delay(800);
+
+  Serial.println();
+  Serial.println("======================================");
+  Serial.println(" MOBILE NETWORK MONITORING ROVER");
+  Serial.print(" Boot Reason: ");
+  Serial.println(getResetReasonText());
+  Serial.println("======================================");
+
   // Buzzer setup & boot chime
   setupBuzzer();
 
-  // I2C & OLED
+  // I2C with 50ms timeout so disconnected/noisy wires never hang the ESP32
   Wire.begin();
-  if (!display.begin(SSD1306_SWITCHCAPVCC, OLED_ADDR)) {
-    Serial.println("OLED initialization failed!");
-  } else {
-    Serial.println("OLED initialized.");
+  Wire.setTimeOut(50);
+
+  // OLED (check I2C presence first so missing OLED never floods Wire errors)
+  Wire.beginTransmission(OLED_ADDR);
+  if (Wire.endTransmission() == 0 && display.begin(SSD1306_SWITCHCAPVCC, OLED_ADDR)) {
+    oledAvailable = true;
+    Serial.println("[OLED] SSD1306 ready at 0x3C.");
     display.clearDisplay();
     display.setTextSize(1);
     display.setTextColor(SSD1306_WHITE);
     display.setCursor(0, 0);
     display.println("ROVER STARTING...");
     display.display();
+  } else {
+    oledAvailable = false;
+    Serial.println("[OLED] Not detected at 0x3C (skipping OLED updates).");
   }
 
-  // Start Wi-Fi AP & TCP server early so laptop can connect right away
+  // Start Wi-Fi AP & TCP server early
   connectWiFi();
   server.begin();
   server.setNoDelay(true);
-
-  Serial.println("TCP SERVER STARTED ON PORT 5000");
-  Serial.print("Connect dashboard to: ");
-  Serial.print(WiFi.softAPIP());
-  Serial.println(":5000");
 
   // MPU6050
   initializeMPU6050();
 
   // GPS
   GPSserial.begin(9600, SERIAL_8N1, GPS_RX, GPS_TX);
-  Serial.println("GPS initialized.");
+  Serial.println("[GPS] UART2 ready (9600 baud, RX=32, TX=33).");
 
-  // A7670C Modem (1024-byte RX buffer prevents long CPSI responses from truncating)
-  modem.setRxBufferSize(1024);
+  // A7670C Modem
   modem.begin(115200, SERIAL_8N1, MODEM_RX, MODEM_TX);
-  Serial.println("A7670C serial initialized (115200 baud, RX=16, TX=17).");
+  Serial.println("[MODEM] UART1 ready (115200 baud, RX=16, TX=17).");
 
   // Wait for A7670C boot while keeping Wi-Fi/TCP responsive
   unsigned long waitStart = millis();
-  while (millis() - waitStart < 2000) {
+  while (millis() - waitStart < 2500) {
     serviceFastTasks();
     delay(10);
   }
 
-  // Initial modem handshake + first LTE poll
   initModem();
   updateLTEData();
   sendJSON();
@@ -1365,9 +1380,7 @@ void setup() {
   lastJSONSend = millis();
   lastOLEDUpdate = millis();
 
-  Serial.println();
-  Serial.println("ROVER READY!");
-  Serial.println();
+  Serial.println("[SYSTEM] ROVER READY!");
 }
 
 // ============================================================
@@ -1379,7 +1392,6 @@ void loop() {
   readMPU6050();
   checkWiFi();
 
-  // Run any deferred RAT lock command queued during an AT transaction
   if (!inATCommand && pendingRatCmd != 0) {
     char cmd = pendingRatCmd;
     pendingRatCmd = 0;
@@ -1391,19 +1403,18 @@ void loop() {
     sendJSON();
   }
 
-  // LTE update
-  if (millis() - lastLTEUpdate >= LTE_INTERVAL) {
-    lastLTEUpdate = millis();
-    updateLTEData();
-  }
-
-  // Send JSON telemetry
+  // Send JSON before LTE poll and update LTE timestamp AFTER updateLTEData() completes
+  // so a slow modem cycle can never starve JSON telemetry
   if (millis() - lastJSONSend >= JSON_INTERVAL) {
     lastJSONSend = millis();
     sendJSON();
   }
 
-  // OLED update
+  if (millis() - lastLTEUpdate >= LTE_INTERVAL) {
+    updateLTEData();
+    lastLTEUpdate = millis();
+  }
+
   if (millis() - lastOLEDUpdate >= OLED_INTERVAL) {
     lastOLEDUpdate = millis();
     updateOLED();

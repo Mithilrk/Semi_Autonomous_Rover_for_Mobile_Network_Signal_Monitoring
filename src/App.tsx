@@ -42,6 +42,7 @@ const defaultTelemetry: TelemetryData = {
   temperature: 0,
   rover: 'STOPPED',
   command: 'S',
+  mode: undefined,
 };
 
 const STORAGE_KEY = 'rover_survey_history_v2';
@@ -624,6 +625,7 @@ export function App() {
           onSendModemRatLock={handleSendCommand}
           currentNetwork={data.network}
           currentCellId={data.cell_id}
+          currentModemMode={data.mode}
         />
 
         {/* Row 4: MPU6050 IMU Telemetry (2 cols) & SSD1306 Hardware OLED Mirror (1 col) */}
