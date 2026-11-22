@@ -84,10 +84,10 @@ void setupBuzzer() {
 }
 
 // ============================================================
-//                         GPS
+//                         GPS (UART1 on GPIO 32/33)
 // ============================================================
 
-HardwareSerial GPSserial(2);
+HardwareSerial GPSserial(1);
 
 #define GPS_RX 32
 #define GPS_TX 33
@@ -95,16 +95,17 @@ HardwareSerial GPSserial(2);
 TinyGPSPlus gps;
 
 // ============================================================
-//                         A7670C
+//                         A7670C (Native UART2 on GPIO 16/17)
 // ============================================================
 
-HardwareSerial modem(1);
+HardwareSerial modem(2);
 
 #define MODEM_RX 16
 #define MODEM_TX 17
 
 bool modemOnline = false;
 bool modemWarningPrinted = false;
+unsigned long activeModemBaud = 115200;
 
 // ============================================================
 //                         MPU6050
@@ -622,34 +623,80 @@ String sendATCommand(String command, unsigned long timeout) {
 //                   MODEM INITIALIZATION
 // ============================================================
 
-bool initModem() {
-  for (int attempt = 1; attempt <= 3; attempt++) {
+bool tryModemHandshakeAtBaud(unsigned long baud, int &bytesSeen, String &sampleResp) {
+  if (activeModemBaud != baud) {
+    modem.end();
+    delay(30);
+    modem.begin(baud, SERIAL_8N1, MODEM_RX, MODEM_TX);
+    activeModemBaud = baud;
+    delay(50);
+  }
+
+  for (int attempt = 1; attempt <= 2; attempt++) {
     String resp = sendATCommand("AT", 800);
+    bytesSeen += resp.length();
+    if (resp.length() > 0 && sampleResp.length() == 0) {
+      sampleResp = resp;
+    }
     if (resp.indexOf("OK") >= 0) {
-      modemOnline = true;
-      modemWarningPrinted = false;
-      Serial.println("[MODEM] A7670C online! Configuring AT interface...");
-      sendATCommand("ATE0", 600);
-      sendATCommand("AT+CMEE=2", 600);
-
-      String cfun = sendATCommand("AT+CFUN?", 800);
-      if (cfun.indexOf("+CFUN: 0") >= 0 || cfun.indexOf("+CFUN: 4") >= 0) {
-        Serial.println("[MODEM] Enabling RF radio (AT+CFUN=1)...");
-        sendATCommand("AT+CFUN=1", 1200);
-      }
-
-      // Reset to Auto 4G/2G on fresh boot so a previous "Force 2G" demo doesn't stick silently,
-      // then read back the actual AT+CNMP? mode for the dashboard
-      sendATCommand("AT+CNMP=2", 800);
-      getModemMode();
       return true;
     }
     serviceFastTasks();
   }
+  return false;
+}
+
+bool initModem() {
+  int totalBytes = 0;
+  String sampleResp = "";
+
+  // Try standard A7670C baud (115200), then fallback to 9600 in case AT+IPR was changed
+  bool ok = tryModemHandshakeAtBaud(115200, totalBytes, sampleResp);
+  if (!ok) {
+    ok = tryModemHandshakeAtBaud(9600, totalBytes, sampleResp);
+  }
+
+  if (ok) {
+    modemOnline = true;
+    modemWarningPrinted = false;
+    Serial.print("[MODEM] A7670C online at ");
+    Serial.print(activeModemBaud);
+    Serial.println(" baud! Configuring AT interface...");
+    sendATCommand("ATE0", 600);
+    sendATCommand("AT+CMEE=2", 600);
+
+    String cfun = sendATCommand("AT+CFUN?", 800);
+    if (cfun.indexOf("+CFUN: 0") >= 0 || cfun.indexOf("+CFUN: 4") >= 0) {
+      Serial.println("[MODEM] Enabling RF radio (AT+CFUN=1)...");
+      sendATCommand("AT+CFUN=1", 1200);
+    }
+
+    // Reset to Auto 4G/2G on fresh boot so a previous "Force 2G" demo doesn't stick silently,
+    // then read back the actual AT+CNMP? mode for the dashboard
+    sendATCommand("AT+CNMP=2", 800);
+    getModemMode();
+    return true;
+  }
+
+  // Restore default 115200 baud for next retry
+  if (activeModemBaud != 115200) {
+    modem.end();
+    delay(20);
+    modem.begin(115200, SERIAL_8N1, MODEM_RX, MODEM_TX);
+    activeModemBaud = 115200;
+  }
 
   modemOnline = false;
   if (!modemWarningPrinted) {
-    Serial.println("[MODEM] No reply to AT (Check 9-12V power, common GND, TX->16, RX->17).");
+    if (totalBytes == 0) {
+      Serial.println("[MODEM] 0 bytes received on GPIO16/17 -> Check: (1) A7670C 9-12V power & PWRKEY/NET LED, (2) A7670C GND <-> ESP32 GND wire, (3) Swap TX/RX on GPIO16/17.");
+    } else {
+      Serial.print("[MODEM] Received ");
+      Serial.print(totalBytes);
+      Serial.print(" bytes but no OK (sample: \"");
+      Serial.print(sanitizeJson(sampleResp));
+      Serial.println("\") -> Check TX/RX wiring or A7670C TTL level pin.");
+    }
     modemWarningPrinted = true;
   }
   return false;
@@ -1356,13 +1403,14 @@ void setup() {
   // MPU6050
   initializeMPU6050();
 
-  // GPS
+  // GPS (UART1 remapped to GPIO 32/33)
   GPSserial.begin(9600, SERIAL_8N1, GPS_RX, GPS_TX);
-  Serial.println("[GPS] UART2 ready (9600 baud, RX=32, TX=33).");
+  Serial.println("[GPS] UART1 ready (9600 baud, RX=32, TX=33).");
 
-  // A7670C Modem
+  // A7670C Modem (Native UART2 on GPIO 16/17)
   modem.begin(115200, SERIAL_8N1, MODEM_RX, MODEM_TX);
-  Serial.println("[MODEM] UART1 ready (115200 baud, RX=16, TX=17).");
+  activeModemBaud = 115200;
+  Serial.println("[MODEM] UART2 ready (115200 baud, RX=16, TX=17).");
 
   // Wait for A7670C boot while keeping Wi-Fi/TCP responsive
   unsigned long waitStart = millis();

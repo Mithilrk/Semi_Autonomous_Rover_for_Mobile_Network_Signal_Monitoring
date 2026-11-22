@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
-import { TelemetryData, HistoryRecord, RoverDirection, NetworkFilter } from './types';
+import { TelemetryData, HistoryRecord, RoverDirection } from './types';
 import { NetworkStatus } from './components/NetworkStatus';
 import { GpsStatus } from './components/GpsStatus';
 import { ImuStatus } from './components/ImuStatus';
@@ -7,7 +7,6 @@ import { SignalCharts } from './components/SignalCharts';
 import { RoverMap } from './components/RoverMap';
 import { OledEmulator } from './components/OledEmulator';
 import { RoverControls } from './components/RoverControls';
-import { NetworkComparison } from './components/NetworkComparison';
 import { ConnectionModal } from './components/ConnectionModal';
 import { normalizeRat } from './utils/offlineMap';
 import {
@@ -66,7 +65,6 @@ function loadStoredHistory(): HistoryRecord[] {
 export function App() {
   const [data, setData] = useState<TelemetryData>(defaultTelemetry);
   const [history, setHistory] = useState<HistoryRecord[]>(loadStoredHistory);
-  const [selectedRatFilter, setSelectedRatFilter] = useState<NetworkFilter>('ALL');
   const [currentCommand, setCurrentCommand] = useState<RoverDirection>('S');
   const [roverStatus, setRoverStatus] = useState<string>('STOPPED');
   const [isTcpConnected, setIsTcpConnected] = useState<boolean>(false);
@@ -603,8 +601,7 @@ export function App() {
               roverStatus={roverStatus}
               currentRsrp={data?.rsrp ?? 0}
               currentCsq={data?.csq ?? -1}
-              networkFilter={selectedRatFilter}
-              onFilterChange={setSelectedRatFilter}
+              networkFilter="ALL"
             />
           </div>
           <div className="lg:col-span-1 flex flex-col">
@@ -617,18 +614,7 @@ export function App() {
           </div>
         </div>
 
-        {/* Row 3: Multi-Network RAT Comparative Matrix & Hardware Lock (Full Width) */}
-        <NetworkComparison
-          history={history}
-          selectedRatFilter={selectedRatFilter}
-          onSelectRatFilter={setSelectedRatFilter}
-          onSendModemRatLock={handleSendCommand}
-          currentNetwork={data.network}
-          currentCellId={data.cell_id}
-          currentModemMode={data.mode}
-        />
-
-        {/* Row 4: MPU6050 IMU Telemetry (2 cols) & SSD1306 Hardware OLED Mirror (1 col) */}
+        {/* Row 3: MPU6050 IMU Telemetry (2 cols) & SSD1306 Hardware OLED Mirror (1 col) */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
           <div className="lg:col-span-2 flex flex-col">
             <ImuStatus data={data} />
@@ -638,8 +624,8 @@ export function App() {
           </div>
         </div>
 
-        {/* Row 5: RF Signal Quality Trends: RSRP & CSQ Charts (Full Width) */}
-        <SignalCharts history={history} networkFilter={selectedRatFilter} />
+        {/* Row 4: RF Signal Quality Trends: RSRP & CSQ Charts (Full Width) */}
+        <SignalCharts history={history} networkFilter="ALL" />
       </main>
 
       {/* Footer */}

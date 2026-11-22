@@ -493,52 +493,19 @@ export const RoverMap: React.FC<RoverMapProps> = ({
             <Compass className="w-3.5 h-3.5 text-blue-400" />
             <span>Center</span>
           </button>
-        </div>
-      </div>
 
-      {/* Network Filter Toolbar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-3 bg-slate-950/60 p-2.5 rounded-lg border border-slate-800/70 text-xs">
-        <div className="flex items-center gap-2 flex-wrap">
-          <span className="text-slate-400 font-medium">Filter Map:</span>
-          <div className="flex items-center gap-1 flex-wrap">
-            {(['ALL', '4G', 'B3', 'B5', 'B40', '2G'] as NetworkFilter[]).map((f) => (
-              <button
-                key={f}
-                type="button"
-                onClick={() => onFilterChange && onFilterChange(f)}
-                className={`px-2 py-0.5 rounded text-[11px] font-semibold transition-all cursor-pointer ${
-                  networkFilter === f
-                    ? f === '4G'
-                      ? 'bg-emerald-600 text-white shadow-sm'
-                      : f === 'B3'
-                      ? 'bg-blue-600 text-white shadow-sm'
-                      : f === 'B5'
-                      ? 'bg-teal-600 text-white shadow-sm'
-                      : f === 'B40'
-                      ? 'bg-amber-600 text-white shadow-sm'
-                      : f === '2G'
-                      ? 'bg-orange-600 text-white shadow-sm'
-                      : 'bg-indigo-600 text-white shadow-sm'
-                    : 'bg-slate-900 text-slate-400 hover:text-slate-200 border border-slate-800'
-                }`}
-              >
-                {f === 'ALL' ? 'All' : f === '4G' ? '4G LTE' : f === '2G' ? '2G GSM' : `Band ${f.replace('B', '')}`}
-              </button>
-            ))}
-          </div>
+          {/* Offline Cache Tile Button */}
+          <button
+            type="button"
+            onClick={handlePreCacheTiles}
+            disabled={isCaching}
+            className="flex items-center gap-1 px-2.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs font-medium text-slate-300 rounded border border-slate-700 transition-colors cursor-pointer"
+            title="Download & cache local map tiles while connected to internet"
+          >
+            <Download className="w-3.5 h-3.5 text-blue-400" />
+            <span>{isCaching ? `Caching (${cacheProgress?.current}/${cacheProgress?.total})...` : cachedTileCount > 0 ? `Cached (${cachedTileCount})` : 'Cache Area'}</span>
+          </button>
         </div>
-
-        {/* Offline Cache Tile Button */}
-        <button
-          type="button"
-          onClick={handlePreCacheTiles}
-          disabled={isCaching}
-          className="flex items-center gap-1 px-2.5 py-1 bg-slate-800 hover:bg-slate-700 disabled:opacity-50 text-xs font-medium text-slate-300 rounded border border-slate-700 transition-colors cursor-pointer self-start sm:self-auto"
-          title="Download & cache local map tiles while connected to internet"
-        >
-          <Download className="w-3.5 h-3.5 text-blue-400" />
-          <span>{isCaching ? `Caching (${cacheProgress?.current}/${cacheProgress?.total})...` : cachedTileCount > 0 ? `Cached (${cachedTileCount})` : 'Cache Area'}</span>
-        </button>
       </div>
 
       {/* Map Container */}
@@ -566,11 +533,6 @@ export const RoverMap: React.FC<RoverMapProps> = ({
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
           <div className="flex items-center gap-2 text-slate-300 font-medium">
             <span className="text-[11px] uppercase tracking-wider text-slate-400 font-bold">Signal Heat Legend:</span>
-            {networkFilter !== 'ALL' && (
-              <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-500/40">
-                Filtered: {networkFilter} Only
-              </span>
-            )}
           </div>
 
           <div className="flex items-center gap-3">
