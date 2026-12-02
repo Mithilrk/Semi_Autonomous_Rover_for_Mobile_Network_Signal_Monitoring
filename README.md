@@ -14,7 +14,7 @@ A real-time telemetry, signal quality monitoring, and motor control dashboard fo
 | **NEO-6M GPS** | Satellite positioning (Latitude, Longitude, Sat count) | UART2 (`RX: GPIO 32`, `TX: GPIO 33`), 9600 baud |
 | **MPU6050 IMU** | 3-axis Accel (g), 3-axis Gyro (°/s), Temperature (°C) | I2C (`SDA: GPIO 21`, `SCL: GPIO 22`), Address `0x68` |
 | **SSD1306 OLED** | 128×64 Dual-Page auto-cycling status display | I2C (`SDA: GPIO 21`, `SCL: GPIO 22`), Address `0x3C` |
-| **L298N Motor Driver** | Dual DC motors differential drive (`F`, `B`, `L`, `R`, `S`) | `IN1: 27`, `IN2: 14`, `IN3: 26`, `IN4: 13` |
+| **L298N Motor Driver** | Dual DC motors differential drive (`F`, `B`, `L`, `R`, `S`) | `IN1: 27`, `IN2: 18`, `IN3: 26`, `IN4: 19` |
 | **Active Buzzer** | Dead-zone alarm, reverse warning & horn | `GPIO 25` (Signal), `GND` |
 | **Chassis** | 3-Wheel differential drive (2 Rear DC gearmotors + 1 Front dummy / swivel caster wheel) | Eliminates turning scrub friction; significantly lowers current draw on L298N |
 
