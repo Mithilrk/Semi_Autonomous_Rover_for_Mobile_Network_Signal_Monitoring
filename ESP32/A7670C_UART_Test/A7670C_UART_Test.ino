@@ -26,6 +26,8 @@ void loop() {
 
   // Serial Monitor → ESP32 → A7670C
   while (Serial.available()) {
-    A7670.write(Serial.read());
+    char c = Serial.read();
+    Serial.write(c);   // Echo what you typed
+    A7670.write(c);    // Send it to modem
   }
 }
